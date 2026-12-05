@@ -1,8 +1,13 @@
 import path from "node:path";
 import { ALIAS, DataArgError, toWsUrl } from "./data-args";
+import { DEFAULT_LAYOUT } from "./paths";
 
 export type Gateway = { url: string; token: string; catalogs: string[] };
-export type App = { gateway: Gateway; pages: Record<string, string> };
+export type App = {
+  gateway: Gateway;
+  layout: string;
+  pages: Record<string, string>;
+};
 export type PagesConfig = Record<string, App>;
 
 export type PageRef = { app: string; page: string };
@@ -76,6 +81,17 @@ function parsePageFiles(
   return pages;
 }
 
+function resolveImport(value: unknown, where: string, fromDir: string): string {
+  const specifier = string(value, where);
+  try {
+    return Bun.resolveSync(specifier, fromDir);
+  } catch (err) {
+    throw new PagesError(
+      `${where}: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+}
+
 export function parsePages(text: string, file: string): PagesConfig {
   let doc: unknown;
   try {
@@ -88,6 +104,10 @@ export function parsePages(text: string, file: string): PagesConfig {
   const root = record(doc ?? {}, file);
   const config: PagesConfig = {};
   const baseDir = path.dirname(file);
+  const layout =
+    root.layout === undefined
+      ? DEFAULT_LAYOUT
+      : resolveImport(root.layout, `${file}: layout`, baseDir);
   for (const [app, value] of Object.entries(
     record(root.apps ?? {}, `${file}: apps`),
   )) {
@@ -95,6 +115,10 @@ export function parsePages(text: string, file: string): PagesConfig {
     const raw = record(value, where);
     config[app] = {
       gateway: parseGateway(raw.gateway, `${where}.gateway`),
+      layout:
+        raw.layout === undefined
+          ? layout
+          : resolveImport(raw.layout, `${where}.layout`, baseDir),
       pages: parsePageFiles(raw.pages ?? {}, `${where}.pages`, baseDir),
     };
   }
@@ -111,12 +135,16 @@ function sameGateway(a: Gateway, b: Gateway): boolean {
 
 export function diffPages(prev: PagesConfig, next: PagesConfig): PagesDiff {
   const diff: PagesDiff = { added: [], removed: [], changed: [] };
-  for (const [app, { gateway, pages }] of Object.entries(next)) {
+  for (const [app, { gateway, layout, pages }] of Object.entries(next)) {
     const old = prev[app];
     for (const [page, file] of Object.entries(pages)) {
       const oldFile = old?.pages[page];
       if (oldFile === undefined) diff.added.push({ app, page });
-      else if (oldFile !== file || !sameGateway(old.gateway, gateway))
+      else if (
+        oldFile !== file ||
+        old.layout !== layout ||
+        !sameGateway(old.gateway, gateway)
+      )
         diff.changed.push({ app, page });
     }
   }

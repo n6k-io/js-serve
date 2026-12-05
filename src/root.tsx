@@ -3,7 +3,6 @@ import { duckdbBundle } from "virtual:n6k-duckdb-bundle";
 import { N6kDuckDB, type DatabaseSpec, type SocketSpec } from "@n6k.io/db";
 import { DuckDBProvider, QueryProvider } from "@n6k.io/ui/duckdb";
 import { ConnectionLost, DuckDBConnectionGuard } from "@n6k.io/runtime";
-import { Page } from "@n6k.io/ui/components";
 
 async function fetchToken(alias: string): Promise<string> {
   const waiting = setTimeout(() => {
@@ -57,22 +56,18 @@ export default function Root({
   tokens = {},
   catalogs = {},
   oidc = [],
-  bare = false,
 }: {
   children: ReactNode;
   data?: Record<string, string>;
   tokens?: Record<string, string>;
   catalogs?: Record<string, string>;
   oidc?: string[];
-  bare?: boolean;
 }) {
   const [duckdb] = useState(() => engine(data, tokens, catalogs, oidc));
   return (
     <QueryProvider>
       <DuckDBProvider connect={duckdb.connect} metadataFns={duckdb.metadataFns}>
-        <DuckDBConnectionGuard>
-          {bare ? children : <Page>{children}</Page>}
-        </DuckDBConnectionGuard>
+        <DuckDBConnectionGuard>{children}</DuckDBConnectionGuard>
         <ConnectionLost duckdb={duckdb} />
       </DuckDBProvider>
     </QueryProvider>

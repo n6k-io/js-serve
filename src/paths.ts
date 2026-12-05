@@ -26,3 +26,6 @@ export const SERVE_NODE_MODULES = nodeModulesChain(SERVE_ROOT);
 export function servePackageDir(name: string): string {
   return path.dirname(Bun.resolveSync(`${name}/package.json`, SRC_DIR));
 }
+
+export const DEFAULT_LAYOUT = path.join(SRC_DIR, "layouts", "default.tsx");
+export const BARE_LAYOUT = path.join(SRC_DIR, "layouts", "bare.tsx");

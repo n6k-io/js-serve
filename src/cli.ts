@@ -19,7 +19,7 @@ import { watchFile } from "./watch";
 import { McpSite, startMcp } from "./mcp";
 import { OidcError, OidcLogins, type OidcSession } from "./oidc";
 import { LogoutError, logout } from "./logout";
-import { SRC_DIR } from "./paths";
+import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "./paths";
 import type { RootProps } from "./vite-plugin";
 import pkg from "../package.json";
 
@@ -67,9 +67,25 @@ const program = new Command("n6k-serve")
 withDataFlags(withServerFlags(program.command("page")))
   .description("serve one .mdx page")
   .argument("<page.mdx>")
-  .action(async (arg: string, flags: ServerFlags & DataFlags) => {
-    await servePage(arg, flags, serveOptions(flags));
-  });
+  .option("--layout <module>", "layout component, imported like a JS import")
+  .action(
+    async (
+      arg: string,
+      flags: ServerFlags & DataFlags & { layout?: string },
+    ) => {
+      let layout = DEFAULT_LAYOUT;
+      if (flags.layout !== undefined) {
+        try {
+          layout = Bun.resolveSync(flags.layout, process.cwd());
+        } catch (err) {
+          fail(
+            `--layout ${flags.layout}: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      await servePage(arg, flags, serveOptions(flags), layout);
+    },
+  );
 
 withServerFlags(program.command("site"))
   .description("serve the pages listed in a pages.yml")
@@ -86,7 +102,7 @@ withDataFlags(withServerFlags(program.command("sql")))
       path.join(SRC_DIR, "sql", flags.console ? "console.mdx" : "editor.mdx"),
       flags,
       serveOptions(flags),
-      true,
+      BARE_LAYOUT,
     );
   });
 
@@ -119,7 +135,7 @@ async function servePage(
   arg: string,
   flags: DataFlags,
   options: ServeOptions,
-  bare = false,
+  layout: string,
 ): Promise<void> {
   const mdxPath = path.resolve(arg);
   if (!mdxPath.endsWith(".mdx")) fail(`${arg}: not an .mdx file`);
@@ -160,7 +176,6 @@ async function servePage(
       tokens: Object.fromEntries(entries.map(([a, s]) => [a, s.token])),
       catalogs: Object.fromEntries(entries.map(([a, s]) => [a, s.catalog])),
       oidc,
-      bare,
     };
   };
 
@@ -179,6 +194,8 @@ async function servePage(
     title: path.basename(mdxPath),
     key: "",
     file: mdxPath,
+    layout,
+    layoutProps: { page: path.basename(mdxPath, ".mdx") },
     rootProps: () => rootProps,
   };
   const site: Site = {

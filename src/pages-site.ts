@@ -50,8 +50,9 @@ export class PagesSite implements Site {
 
   private add(ref: PageRef): void {
     const key = keyOf(ref);
-    const file = this.config[ref.app].pages[ref.page];
-    const { url, token, catalogs } = this.config[ref.app].gateway;
+    const { gateway, layout, pages } = this.config[ref.app];
+    const file = pages[ref.page];
+    const { url, token, catalogs } = gateway;
     const rootProps = {
       data: Object.fromEntries(catalogs.map((c) => [c, url])),
       tokens: Object.fromEntries(catalogs.map((c) => [c, token])),
@@ -60,6 +61,8 @@ export class PagesSite implements Site {
       title: path.basename(file),
       key,
       file,
+      layout,
+      layoutProps: ref,
       rootProps: () => rootProps,
     });
   }
