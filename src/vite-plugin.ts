@@ -139,7 +139,11 @@ function pages(page: (key: string) => PageSource | undefined): Plugin {
         const source = page(keyOf(mod.id, CSS));
         return (
           source !== undefined &&
-          (realPath(source.file) === file || realPath(source.layout) === file)
+          (realPath(source.file) === file ||
+            realPath(source.layout) === file ||
+            file.startsWith(
+              path.join(realPath(path.dirname(source.layout)), path.sep),
+            ))
         );
       });
       if (css.length === 0) return;
