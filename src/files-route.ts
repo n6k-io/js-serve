@@ -1,5 +1,5 @@
 import path from "node:path";
-import { createReadStream, readFileSync } from "node:fs";
+import { createReadStream } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { findFont } from "./assets";
 import { SRC_DIR } from "./paths";
@@ -14,17 +14,17 @@ export function sourceUrl(key: string): string {
   return SOURCE_PREFIX + encodeURIComponent(key);
 }
 
-export function serveSource(
+export async function serveSource(
   site: Site,
   res: ServerResponse,
   key: string,
   refused: () => SecretProblem | undefined,
-): void {
+): Promise<void> {
   const problem = refused();
   if (problem) return send(res, 403, SECRET_MESSAGES[problem]);
   const page = site.page(decodeURIComponent(key));
   if (!page) return send(res, 404, `no page ${key}`);
-  send(res, 200, readFileSync(page.file, "utf8"), {
+  send(res, 200, await Bun.file(page.file).text(), {
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "no-store",
   });

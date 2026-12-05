@@ -133,11 +133,13 @@
     white-space: normal;
   }
   .n6k-source .line {
-    @apply relative block min-h-[1lh] pl-12 break-words whitespace-pre-wrap;
+    @apply relative block min-h-[1lh] break-words whitespace-pre-wrap;
+    padding-left: calc(var(--gutter) + 1.5rem);
     counter-increment: line;
   }
   .n6k-source .line::before {
-    @apply absolute left-0 w-8 text-right text-muted-foreground/60 select-none;
+    @apply absolute left-0 text-right text-muted-foreground/60 select-none;
+    width: var(--gutter);
     content: counter(line);
   }
 }

@@ -42,12 +42,14 @@ export function Menu({
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
+          disabled={!isSecureContext}
           onSelect={() => void navigator.clipboard.writeText(location.href)}
         >
           <Link2 />
           Copy link
         </DropdownMenuItem>
         <DropdownMenuItem
+          disabled={!isSecureContext}
           onSelect={() =>
             void fetchSource(source).then((text) =>
               navigator.clipboard.writeText(text),

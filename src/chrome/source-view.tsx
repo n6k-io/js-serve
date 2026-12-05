@@ -1,40 +1,95 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useSource } from "./source";
 
+declare module "react" {
+  interface CSSProperties {
+    "--gutter"?: string;
+  }
+}
+
+function gutter(text: string): CSSProperties {
+  return { "--gutter": `${String(text.split("\n").length).length}ch` };
+}
+
+let highlighter: ReturnType<typeof loadHighlighter> | undefined;
+
+async function loadHighlighter() {
+  const { createHighlighter } = await import("shiki");
+  return createHighlighter({ langs: ["mdx", "tsx"], themes: ["github-light"] });
+}
+
 async function highlight(text: string): Promise<string> {
-  const { codeToHtml } = await import("shiki");
-  return codeToHtml(text.replace(/\n$/, ""), {
+  highlighter ??= loadHighlighter();
+  const pending = highlighter;
+  pending.catch(() => {
+    if (highlighter === pending) highlighter = undefined;
+  });
+  const shiki = await pending;
+  return shiki.codeToHtml(text.replace(/\n$/, ""), {
     lang: "mdx",
     theme: "github-light",
   });
 }
 
+type Highlighted =
+  { state: "pending" } | { state: "html"; html: string } | { state: "plain" };
+
+function Plain({ text }: { text: string }) {
+  return (
+    <pre>
+      <code>
+        {text
+          .replace(/\n$/, "")
+          .split("\n")
+          .map((line, i) => (
+            <span key={i} className="line">
+              {line}
+            </span>
+          ))}
+      </code>
+    </pre>
+  );
+}
+
 export function SourceView({ url }: { url: string }) {
   const source = useSource(url);
-  const [html, setHtml] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState<Highlighted>({
+    state: "pending",
+  });
   const text = source.state === "ok" ? source.text : null;
   useEffect(() => {
     if (text === null) return;
     let live = true;
-    void highlight(text).then((out) => live && setHtml(out));
+    highlight(text).then(
+      (html) => live && setHighlighted({ state: "html", html }),
+      (err: unknown) => {
+        console.error("source highlighting failed:", err);
+        if (live) setHighlighted({ state: "plain" });
+      },
+    );
     return () => {
       live = false;
     };
   }, [text]);
 
   return (
-    <div className="mx-auto max-w-4xl px-6 py-8">
+    <div className="px-4 py-8">
       {source.state === "error" ? (
         <div className="font-mono text-sm text-destructive">
           {source.message}
         </div>
-      ) : html === null ? (
+      ) : text === null || highlighted.state === "pending" ? (
         <div className="text-sm text-muted-foreground">loading…</div>
+      ) : highlighted.state === "plain" ? (
+        <div className="n6k-source" style={gutter(text)}>
+          <Plain text={text} />
+        </div>
       ) : (
         <div
           className="n6k-source"
+          style={gutter(text)}
           // shiki escapes the source text
-          dangerouslySetInnerHTML={{ __html: html }}
+          dangerouslySetInnerHTML={{ __html: highlighted.html }}
         />
       )}
     </div>
