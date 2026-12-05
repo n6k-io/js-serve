@@ -103,13 +103,26 @@ function config(
 }
 
 describe("diffPages", () => {
-  test("added, removed and changed file", () => {
-    const prev = config({ keep: "/k.mdx", gone: "/g.mdx", moved: "/m.mdx" });
-    const next = config({ keep: "/k.mdx", moved: "/m2.mdx", fresh: "/f.mdx" });
+  test("changed file", () => {
+    expect(
+      diffPages(
+        config({ keep: "/k.mdx", moved: "/m.mdx" }),
+        config({ keep: "/k.mdx", moved: "/m2.mdx" }),
+      ),
+    ).toEqual({
+      added: [],
+      removed: [],
+      changed: [{ app: "a", page: "moved" }],
+    });
+  });
+
+  test("added or removed page marks its siblings changed", () => {
+    const prev = config({ keep: "/k.mdx", gone: "/g.mdx" });
+    const next = config({ keep: "/k.mdx", fresh: "/f.mdx" });
     expect(diffPages(prev, next)).toEqual({
       added: [{ app: "a", page: "fresh" }],
       removed: [{ app: "a", page: "gone" }],
-      changed: [{ app: "a", page: "moved" }],
+      changed: [{ app: "a", page: "keep" }],
     });
   });
 

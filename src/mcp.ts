@@ -9,6 +9,7 @@ import { ALIAS, DataArgError, toWsUrl, type DataSource } from "./data-args";
 import { INSTRUCTIONS } from "./mcp-instructions";
 import { PagesError, name } from "./pages";
 import { DEFAULT_LAYOUT } from "./paths";
+import { FAVICON, sourceUrl } from "./files-route";
 import { checkPage, type ServedPage, type Server, type Site } from "./server";
 
 function listing(pages: string[]): string {
@@ -17,7 +18,7 @@ function listing(pages: string[]): string {
   );
   return `<!doctype html>
 <html lang="en">
-  <head><meta charset="utf-8" /><title>n6k-serve</title></head>
+  <head><meta charset="utf-8" /><title>n6k-serve</title>${FAVICON}</head>
   <body><ul>${items.join("")}</ul></body>
 </html>`;
 }
@@ -66,7 +67,7 @@ export class McpSite implements Site {
       key: page,
       file,
       layout: DEFAULT_LAYOUT,
-      layoutProps: { page },
+      layoutProps: { page, source: sourceUrl(page) },
       rootProps: () => ({
         data: Object.fromEntries(
           [...this.data].map(([alias, { url }]) => [alias, url]),

@@ -1,5 +1,6 @@
 import path from "node:path";
 import { diffPages, type PagesConfig, type PageRef } from "./pages";
+import { FAVICON, sourceUrl } from "./files-route";
 import type { ServedPage, Site } from "./server";
 
 function keyOf({ app, page }: PageRef): string {
@@ -15,7 +16,7 @@ function listing(config: PagesConfig): string {
   );
   return `<!doctype html>
 <html lang="en">
-  <head><meta charset="utf-8" /><title>n6k-serve</title></head>
+  <head><meta charset="utf-8" /><title>n6k-serve</title>${FAVICON}</head>
   <body><ul>${items.join("")}</ul></body>
 </html>`;
 }
@@ -62,7 +63,11 @@ export class PagesSite implements Site {
       key,
       file,
       layout,
-      layoutProps: ref,
+      layoutProps: {
+        ...ref,
+        pages: Object.keys(pages),
+        source: sourceUrl(key),
+      },
       rootProps: () => rootProps,
     });
   }
