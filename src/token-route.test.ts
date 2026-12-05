@@ -85,7 +85,7 @@ test("page shell requires the secret cookie", async () => {
     key: "p",
     file: "p.mdx",
     layout: "layout.tsx",
-    layoutProps: { page: "p" },
+    layoutProps: { page: "p", source: "/_n6k/source/p" },
     title: "P",
     rootProps: () => ({ data: {}, tokens: {} }),
   };

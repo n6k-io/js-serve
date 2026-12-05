@@ -15,6 +15,7 @@ import {
   type ServedPage,
   type Site,
 } from "./server";
+import { sourceUrl } from "./files-route";
 import { watchFile } from "./watch";
 import { McpSite, startMcp } from "./mcp";
 import { OidcError, OidcLogins, type OidcSession } from "./oidc";
@@ -195,7 +196,10 @@ async function servePage(
     key: "",
     file: mdxPath,
     layout,
-    layoutProps: { page: path.basename(mdxPath, ".mdx") },
+    layoutProps: {
+      page: path.basename(mdxPath, ".mdx"),
+      source: sourceUrl(""),
+    },
     rootProps: () => rootProps,
   };
   const site: Site = {

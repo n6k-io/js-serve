@@ -12,7 +12,12 @@ export type RootProps = {
   oidc?: string[];
 };
 
-export type LayoutProps = { app?: string; page: string };
+export type LayoutProps = {
+  app?: string;
+  page: string;
+  pages?: string[];
+  source: string;
+};
 
 export type PageSource = {
   key: string;

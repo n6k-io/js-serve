@@ -1,4 +1,4 @@
-import { createReadStream, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   createLogger,
@@ -13,7 +13,13 @@ import {
   crossOriginIsolation,
   n6kWasmExtensions,
 } from "@n6k.io/build/vite";
-import { findFont } from "./assets";
+import {
+  FAVICON,
+  SOURCE_PREFIX,
+  serveFavicon,
+  serveFont,
+  serveSource,
+} from "./files-route";
 import {
   SECRET_MESSAGES,
   SECRET_PARAM,
@@ -68,6 +74,7 @@ function shell(page: ServedPage): string {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${Bun.escapeHTML(page.title)}</title>
+    ${FAVICON}
   </head>
   <body>
     <div id="root"></div>
@@ -76,7 +83,7 @@ function shell(page: ServedPage): string {
 </html>`;
 }
 
-function send(
+export function send(
   res: ServerResponse,
   status: number,
   body: string,
@@ -170,19 +177,6 @@ async function serveSite(
   return true;
 }
 
-function serveFont(res: ServerResponse, pathname: string): boolean {
-  const font = pathname.startsWith("/files/")
-    ? findFont(pathname.slice("/files/".length))
-    : undefined;
-  if (!font) return false;
-  res.writeHead(200, {
-    "Content-Type": "font/woff2",
-    "Cross-Origin-Resource-Policy": "same-origin",
-  });
-  createReadStream(font).pipe(res);
-  return true;
-}
-
 function routes(site: Site, options: ServeOptions, port: () => number): Plugin {
   const logged = new Set<SecretProblem>();
   const refused = (
@@ -216,6 +210,14 @@ function routes(site: Site, options: ServeOptions, port: () => number): Plugin {
         pathname.slice(TOKEN_PREFIX.length),
         check,
       );
+    if (pathname.startsWith(SOURCE_PREFIX))
+      return serveSource(
+        site,
+        res,
+        pathname.slice(SOURCE_PREFIX.length),
+        check,
+      );
+    if (pathname === "/favicon.ico") return serveFavicon(res);
     if (await serveSite(vite, site, res, pathname, check)) return;
     if (serveFont(res, pathname)) return;
     const problem = check();
@@ -257,7 +259,7 @@ export async function startServer(
     resolve: { dedupe: ["react", "react-dom"] },
     optimizeDeps: {
       entries: [`${SRC_DIR}/root.tsx`, `${SRC_DIR}/mdx-components.tsx`],
-      include: ["react", "react-dom/client", "react/jsx-dev-runtime"],
+      include: ["react", "react-dom/client", "react/jsx-dev-runtime", "shiki"],
     },
     server: {
       host: options.hostname,

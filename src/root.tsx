@@ -1,12 +1,34 @@
-import { useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { duckdbBundle } from "virtual:n6k-duckdb-bundle";
-import { N6kDuckDB, type DatabaseSpec, type SocketSpec } from "@n6k.io/db";
+import {
+  N6kDuckDB,
+  type DatabaseSpec,
+  type SocketSpec,
+  type WsStatus,
+} from "@n6k.io/db";
 import { DuckDBProvider, QueryProvider } from "@n6k.io/ui/duckdb";
-import { ConnectionLost, DuckDBConnectionGuard } from "@n6k.io/runtime";
+import { DuckDBConnectionGuard } from "@n6k.io/runtime";
 
-async function fetchToken(alias: string): Promise<string> {
+export type DataState = WsStatus | "connecting" | "sign-in";
+
+const DataStatusContext = createContext<Record<string, DataState>>({});
+
+export function useDataStatus(): Record<string, DataState> {
+  return useContext(DataStatusContext);
+}
+
+type SignIn = (alias: string, waiting: boolean) => void;
+
+async function fetchToken(alias: string, signIn: SignIn): Promise<string> {
   const waiting = setTimeout(() => {
     console.warn(`${alias}: waiting for sign-in, see the n6k-serve terminal`);
+    signIn(alias, true);
   }, 2000);
   try {
     const res = await fetch(`/_n6k/token/${alias}`, { cache: "no-store" });
@@ -18,6 +40,7 @@ async function fetchToken(alias: string): Promise<string> {
     return body;
   } finally {
     clearTimeout(waiting);
+    signIn(alias, false);
   }
 }
 
@@ -26,6 +49,7 @@ function engine(
   tokens: Record<string, string>,
   catalogs: Record<string, string>,
   oidc: string[],
+  signIn: SignIn,
 ): N6kDuckDB {
   const sockets: Record<string, SocketSpec> = {};
   const databases: Record<string, DatabaseSpec> = {};
@@ -33,7 +57,7 @@ function engine(
     sockets[alias] = {
       connect: () => new WebSocket(url),
       token: oidc.includes(alias)
-        ? () => fetchToken(alias)
+        ? () => fetchToken(alias, signIn)
         : Object.hasOwn(tokens, alias)
           ? tokens[alias]!
           : "",
@@ -63,12 +87,39 @@ export default function Root({
   catalogs?: Record<string, string>;
   oidc?: string[];
 }) {
-  const [duckdb] = useState(() => engine(data, tokens, catalogs, oidc));
+  const [signingIn, setSigningIn] = useState<ReadonlySet<string>>(new Set());
+  const [duckdb] = useState(() =>
+    engine(data, tokens, catalogs, oidc, (alias, waiting) =>
+      setSigningIn((prev) => {
+        if (prev.has(alias) === waiting) return prev;
+        const next = new Set(prev);
+        if (waiting) next.add(alias);
+        else next.delete(alias);
+        return next;
+      }),
+    ),
+  );
+  const { connStatus, errors } = useSyncExternalStore(
+    duckdb.subscribe,
+    duckdb.getSnapshot,
+    duckdb.getSnapshot,
+  );
+  const status = Object.fromEntries(
+    Object.keys(data).map((alias): [string, DataState] => [
+      alias,
+      signingIn.has(alias)
+        ? "sign-in"
+        : Object.hasOwn(errors, alias)
+          ? "error"
+          : (connStatus[alias] ?? "connecting"),
+    ]),
+  );
   return (
     <QueryProvider>
       <DuckDBProvider connect={duckdb.connect} metadataFns={duckdb.metadataFns}>
-        <DuckDBConnectionGuard>{children}</DuckDBConnectionGuard>
-        <ConnectionLost duckdb={duckdb} />
+        <DataStatusContext value={status}>
+          <DuckDBConnectionGuard>{children}</DuckDBConnectionGuard>
+        </DataStatusContext>
       </DuckDBProvider>
     </QueryProvider>
   );

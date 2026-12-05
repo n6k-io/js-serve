@@ -137,12 +137,16 @@ export function diffPages(prev: PagesConfig, next: PagesConfig): PagesDiff {
   const diff: PagesDiff = { added: [], removed: [], changed: [] };
   for (const [app, { gateway, layout, pages }] of Object.entries(next)) {
     const old = prev[app];
+    const sameNames =
+      old !== undefined &&
+      Object.keys(old.pages).join("\0") === Object.keys(pages).join("\0");
     for (const [page, file] of Object.entries(pages)) {
       const oldFile = old?.pages[page];
       if (oldFile === undefined) diff.added.push({ app, page });
       else if (
         oldFile !== file ||
         old.layout !== layout ||
+        !sameNames ||
         !sameGateway(old.gateway, gateway)
       )
         diff.changed.push({ app, page });

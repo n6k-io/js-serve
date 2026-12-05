@@ -1,6 +1,15 @@
 import type { ReactNode } from "react";
 import { Page } from "@n6k.io/ui/components";
+import { Chrome } from "../chrome/chrome";
+import type { LayoutProps } from "../vite-plugin";
 
-export default function DefaultLayout({ children }: { children: ReactNode }) {
-  return <Page>{children}</Page>;
+export default function DefaultLayout({
+  children,
+  ...props
+}: LayoutProps & { children: ReactNode }) {
+  return (
+    <Chrome {...props}>
+      <Page title={props.page}>{children}</Page>
+    </Chrome>
+  );
 }

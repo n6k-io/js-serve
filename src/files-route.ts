@@ -1,0 +1,52 @@
+import path from "node:path";
+import { createReadStream } from "node:fs";
+import type { ServerResponse } from "node:http";
+import { findFont } from "./assets";
+import { SRC_DIR } from "./paths";
+import { SECRET_MESSAGES, type SecretProblem } from "./secret";
+import { send, type Site } from "./server";
+
+export const SOURCE_PREFIX = "/_n6k/source/";
+export const FAVICON = '<link rel="icon" href="/favicon.ico" />';
+const FAVICON_FILE = path.join(SRC_DIR, "favicon.ico");
+
+export function sourceUrl(key: string): string {
+  return SOURCE_PREFIX + encodeURIComponent(key);
+}
+
+export async function serveSource(
+  site: Site,
+  res: ServerResponse,
+  key: string,
+  refused: () => SecretProblem | undefined,
+): Promise<void> {
+  const problem = refused();
+  if (problem) return send(res, 403, SECRET_MESSAGES[problem]);
+  const page = site.page(decodeURIComponent(key));
+  if (!page) return send(res, 404, `no page ${key}`);
+  send(res, 200, await Bun.file(page.file).text(), {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+}
+
+export function serveFont(res: ServerResponse, pathname: string): boolean {
+  const font = pathname.startsWith("/files/")
+    ? findFont(pathname.slice("/files/".length))
+    : undefined;
+  if (!font) return false;
+  res.writeHead(200, {
+    "Content-Type": "font/woff2",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  });
+  createReadStream(font).pipe(res);
+  return true;
+}
+
+export function serveFavicon(res: ServerResponse): void {
+  res.writeHead(200, {
+    "Content-Type": "image/x-icon",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  });
+  createReadStream(FAVICON_FILE).pipe(res);
+}

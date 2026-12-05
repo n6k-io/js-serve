@@ -17,3 +17,16 @@ test("removed pages notify so a re-added key is rebuilt", () => {
   site.update(with_("/two.mdx"));
   expect(site.page("app/a")?.file).toBe("/two.mdx");
 });
+
+test("layout props carry the app's pages and the source URL", () => {
+  const site = new PagesSite(() => {});
+  site.update({
+    app: { gateway, layout, pages: { a: "/a.mdx", b: "/b.mdx" } },
+  });
+  expect(site.page("app/b")?.layoutProps).toEqual({
+    app: "app",
+    page: "b",
+    pages: ["a", "b"],
+    source: "/_n6k/source/app%2Fb",
+  });
+});
