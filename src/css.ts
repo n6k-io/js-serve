@@ -4,9 +4,15 @@ import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { SRC_DIR } from "./paths";
 
-export async function buildCss(mdxPath: string): Promise<string> {
+export async function buildCss(
+  mdxPath: string,
+  layoutPath: string,
+): Promise<string> {
   const base = readFileSync(path.join(SRC_DIR, "globals.css"), "utf8");
-  const css = `${base}\n@source ${JSON.stringify(SRC_DIR)};\n@source ${JSON.stringify(path.dirname(mdxPath))};\n`;
+  const directives = [SRC_DIR, path.dirname(mdxPath), path.dirname(layoutPath)]
+    .map((dir) => `@source ${JSON.stringify(dir)};\n`)
+    .join("");
+  const css = `${base}\n${directives}`;
   const compiler = await compile(css, { base: SRC_DIR, onDependency() {} });
   const root =
     compiler.root === "none"

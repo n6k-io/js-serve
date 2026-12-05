@@ -8,6 +8,7 @@ import { describeComponent, searchComponents } from "./component-docs";
 import { ALIAS, DataArgError, toWsUrl, type DataSource } from "./data-args";
 import { INSTRUCTIONS } from "./mcp-instructions";
 import { PagesError, name } from "./pages";
+import { DEFAULT_LAYOUT } from "./paths";
 import { checkPage, type ServedPage, type Server, type Site } from "./server";
 
 function listing(pages: string[]): string {
@@ -64,6 +65,8 @@ export class McpSite implements Site {
       title: path.basename(file),
       key: page,
       file,
+      layout: DEFAULT_LAYOUT,
+      layoutProps: { page },
       rootProps: () => ({
         data: Object.fromEntries(
           [...this.data].map(([alias, { url }]) => [alias, url]),

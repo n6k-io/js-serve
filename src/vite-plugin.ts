@@ -10,12 +10,15 @@ export type RootProps = {
   tokens: Record<string, string>;
   catalogs?: Record<string, string>;
   oidc?: string[];
-  bare?: boolean;
 };
+
+export type LayoutProps = { app?: string; page: string };
 
 export type PageSource = {
   key: string;
   file: string;
+  layout: string;
+  layoutProps: LayoutProps;
   rootProps: () => RootProps;
 };
 
@@ -45,10 +48,15 @@ function entryModule(page: PageSource): string {
   return `import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import Root from ${JSON.stringify(path.join(SRC_DIR, "root.tsx"))};
+import Layout from ${JSON.stringify(page.layout)};
 import Page from ${JSON.stringify(page.file)};
 import ${JSON.stringify(`${CSS_IMPORT}${encodeURIComponent(page.key)}.css`)};
 createRoot(document.getElementById("root")).render(
-  createElement(Root, ${JSON.stringify(page.rootProps())}, createElement(Page)),
+  createElement(
+    Root,
+    ${JSON.stringify(page.rootProps())},
+    createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page)),
+  ),
 );
 import.meta.hot?.on(${JSON.stringify(RELOAD_EVENT)}, (key) => {
   if (key === ${key}) location.reload();
@@ -118,16 +126,22 @@ function pages(page: (key: string) => PageSource | undefined): Plugin {
     },
     load(id) {
       if (id.startsWith(ENTRY)) return entryModule(find(keyOf(id, ENTRY)));
-      if (id.startsWith(CSS)) return buildCss(find(keyOf(id, CSS)).file);
+      if (id.startsWith(CSS)) {
+        const { file, layout } = find(keyOf(id, CSS));
+        return buildCss(file, layout);
+      }
     },
     hotUpdate({ file, modules }) {
       if (this.environment.name !== "client") return;
       const graph = this.environment.moduleGraph;
-      const css = [...graph.idToModuleMap.values()].filter(
-        (mod) =>
-          mod.id?.startsWith(CSS) &&
-          realPath(page(keyOf(mod.id, CSS))?.file ?? "") === file,
-      );
+      const css = [...graph.idToModuleMap.values()].filter((mod) => {
+        if (!mod.id?.startsWith(CSS)) return false;
+        const source = page(keyOf(mod.id, CSS));
+        return (
+          source !== undefined &&
+          (realPath(source.file) === file || realPath(source.layout) === file)
+        );
+      });
       if (css.length === 0) return;
       for (const mod of css) graph.invalidateModule(mod);
       return [...modules, ...css];
