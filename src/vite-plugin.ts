@@ -54,16 +54,20 @@ function entryModule(page: PageSource): string {
   const key = JSON.stringify(page.key);
   return `import { createElement } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
+import { hydrate } from "@tanstack/react-query";
 import Root from ${JSON.stringify(path.join(SRC_DIR, "root.tsx"))};
 import { newQueryClient } from ${JSON.stringify(path.join(SRC_DIR, "query-client.ts"))};
-import { CLIENT_DATA } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
+import { CLIENT_DATA, STATE_ID } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
 import Layout from ${JSON.stringify(page.layout)};
 import Page from ${JSON.stringify(page.file)};
 import ${JSON.stringify(`${CSS_IMPORT}${encodeURIComponent(page.key)}.css`)};
 document.querySelector(${JSON.stringify(`style[${SSR_STYLE_ATTR}]`)})?.remove();
+const client = newQueryClient();
+const state = document.getElementById(STATE_ID);
+if (state) hydrate(client, JSON.parse(state.textContent));
 const tree = createElement(
   Root,
-  { ...${JSON.stringify(page.rootProps())}, client: newQueryClient() },
+  { ...${JSON.stringify(page.rootProps())}, client },
   createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page)),
 );
 const container = document.getElementById("root");

@@ -31,7 +31,7 @@
     "@duckdb/duckdb-wasm": "1.33.1-dev114.0",
     "@modelcontextprotocol/server": "^2.4.0",
     "@n6k.io/build": "^0.8.0",
-    "@n6k.io/db": "^0.13.6",
+    "@n6k.io/db": "^0.13.8",
     "@n6k.io/runtime": "^0.2.0",
     "@n6k.io/ui": "^0.11.1",
     "@tailwindcss/node": "^4.3.5",
@@ -63,5 +63,8 @@
     "prettier": "^3.8.1",
     "typescript": "6.0.3",
     "typescript-eslint": "^8.61.0"
+  },
+  "optionalDependencies": {
+    "@duckdb/node-api": "2.0.0-r.1"
   }
 }

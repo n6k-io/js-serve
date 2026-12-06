@@ -14,7 +14,6 @@ import {
   n6kWasmExtensions,
 } from "@n6k.io/build/vite";
 import {
-  FAVICON,
   SOURCE_PREFIX,
   serveFavicon,
   serveFont,
@@ -30,12 +29,12 @@ import {
   type SecretProblem,
 } from "./secret";
 import { SERVE_NODE_MODULES, SERVE_ROOT, SRC_DIR } from "./paths";
-import { ROOT_DIV, withServerRender } from "./ssr";
+import { shell, withServerRender } from "./ssr";
+import { serverData, type ServerData } from "./ssr-data";
 import {
   RELOAD_EVENT,
   cssId,
   entryId,
-  entryUrl,
   n6kServePlugins,
   type PageSource,
 } from "./vite-plugin";
@@ -69,22 +68,6 @@ export type Server = {
 };
 
 export const TOKEN_PREFIX = "/_n6k/token/";
-function shell(page: ServedPage): string {
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${Bun.escapeHTML(page.title)}</title>
-    ${FAVICON}
-  </head>
-  <body>
-    ${ROOT_DIV}
-    <script type="module" src="${entryUrl(page.key)}"></script>
-  </body>
-</html>`;
-}
-
 export function send(
   res: ServerResponse,
   status: number,
@@ -152,7 +135,7 @@ async function serveSite(
   res: ServerResponse,
   url: URL,
   refused: () => SecretProblem | undefined,
-  ssr: boolean,
+  data: ServerData | undefined,
 ): Promise<boolean> {
   const { pathname } = url;
   const resolved = site.resolve(pathname);
@@ -173,14 +156,22 @@ async function serveSite(
     return true;
   }
   const base = await vite.transformIndexHtml(pathname, shell(resolved.page));
-  const body = ssr
-    ? await withServerRender(vite, resolved.page, url.search, base)
-    : base;
-  send(res, 200, body, html);
+  const page = { page: resolved.page, search: url.search };
+  send(
+    res,
+    200,
+    data ? await withServerRender(vite, page, base, data) : base,
+    html,
+  );
   return true;
 }
 
-function routes(site: Site, options: ServeOptions, port: () => number): Plugin {
+function routes(
+  site: Site,
+  options: ServeOptions,
+  port: () => number,
+  data: ServerData | undefined,
+): Plugin {
   const logged = new Set<SecretProblem>();
   const refused = (
     req: IncomingMessage,
@@ -221,8 +212,7 @@ function routes(site: Site, options: ServeOptions, port: () => number): Plugin {
         check,
       );
     if (pathname === "/favicon.ico") return serveFavicon(res);
-    if (await serveSite(vite, site, res, url, check, options.ssr ?? true))
-      return;
+    if (await serveSite(vite, site, res, url, check, data)) return;
     if (serveFont(res, pathname)) return;
     const problem = check();
     if (problem) return send(res, 403, SECRET_MESSAGES[problem]);
@@ -244,6 +234,7 @@ export async function startServer(
   options: ServeOptions,
 ): Promise<Server> {
   let port = options.port;
+  const data = (options.ssr ?? true) ? serverData(options.token) : undefined;
   const vite = await createServer({
     root: SERVE_ROOT,
     configFile: false,
@@ -254,7 +245,7 @@ export async function startServer(
     customLogger: stderrLogger(),
     plugins: [
       crossOriginIsolation(),
-      routes(site, options, () => port),
+      routes(site, options, () => port, data),
       bundleN6kDuckDB(),
       n6kWasmExtensions(),
       ...n6kServePlugins(site.page),
@@ -280,7 +271,15 @@ export async function startServer(
   port = address.port;
   const url =
     vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
-  return { url, port, vite, stop: () => vite.close() };
+  return {
+    url,
+    port,
+    vite,
+    stop: async () => {
+      data?.stop();
+      await vite.close();
+    },
+  };
 }
 
 function invalidate(server: Server, key: string): void {
