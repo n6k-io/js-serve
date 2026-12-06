@@ -97,7 +97,8 @@ export default function Root({
   catalogs?: Record<string, string>;
   oidc?: string[];
   client?: QueryClient;
-  // Server render: replaces the browser engine's connection; status and catalog states stay the engine's so markup and read keys match the client.
+  // Server render: replaces the browser engine's connect and metadataFns; status stays the browser engine's so markup matches the client.
+  // Catalog states come from metadataFns.catalogs; see serverN6k (@n6k.io/db) for how they match the client's read keys.
   server?: { connect: Connect; metadataFns?: MetadataFns };
   search?: string | null;
 }) {

@@ -1,9 +1,9 @@
 import { createContext } from "react";
 
-// The request's query string during a server render; null in the browser, where `location` is read instead.
+// The request's query string during a server render; null otherwise.
 export const SearchContext = createContext<string | null>(null);
 
-// Abort reason for data boundaries the server leaves to the client; hydration ignores it.
+// Abort reason for data boundaries the server leaves to the client; the entry's onRecoverableError (vite-plugin.ts) ignores it.
 export const CLIENT_DATA = "n6k: data renders in the browser";
 
 // Element holding the server's dehydrated query cache.

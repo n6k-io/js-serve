@@ -7,6 +7,7 @@ import type { RootProps } from "./vite-plugin";
 export type Engine = { connect: Connect; metadataFns: MetadataFns };
 
 // `failures`: per-alias reasons a source has no server data. `skipped`: why the page has none at all.
+// `engine` undefined without `skipped` means the page has no data sources.
 export type Lookup = {
   engine: Engine | undefined;
   failures: Record<string, string>;
@@ -61,7 +62,7 @@ function within<T>(promise: Promise<T>, what: string): Promise<T> {
   ]);
 }
 
-// The inverse of the n6k dial rule (@n6k.io/runtime ws-url): ws(s)://host[/prefix]/ws[?q] → n6k(s)://host[/prefix][?q].
+// Inverse of wsUrl (@n6k.io/runtime ws-url).
 function n6kUrl(ws: string): string | undefined {
   const m = /^ws(s?):\/\/([^?]*)\/ws(\?.*)?$/.exec(ws);
   return m ? `n6k${m[1]}://${m[2]}${m[3] ?? ""}` : undefined;
@@ -114,7 +115,7 @@ export function serverData(token?: TokenFn): ServerData {
       return message;
     }));
 
-  // Per alias: one that cannot be reached is skipped, so only its own reads fail.
+  // Per alias: one whose URL or token cannot be resolved is left out, so only its own reads fail.
   async function databases(
     props: RootProps,
     failures: Record<string, string>,
@@ -165,7 +166,8 @@ export function serverData(token?: TokenFn): ServerData {
     const previous = current;
     const opened = open(n, specs);
     current = { key, opened };
-    // In-flight renders may still hold the previous connection.
+    // In-flight renders may still hold the previous connection. The delay does not bound them:
+    // renderPage's module loading is unbounded, so a slower render reads from a disposed connection.
     if (previous)
       setTimeout(
         () =>

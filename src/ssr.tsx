@@ -55,6 +55,7 @@ type Rendered = {
 const pending: Connect = () => new Promise(() => {});
 
 // Reads that failed on the server are left for the client to retry rather than hydrated as errors.
+// `data.error` is @n6k.io/ui's SuspenseReadResult.error: read errors are returned as data, not thrown.
 function succeeded(query: Query): boolean {
   if (query.state.status !== "success") return false;
   const data: unknown = query.state.data;
@@ -148,7 +149,7 @@ const script = (id: string, body: string) =>
   `<script type="application/json" id="${id}">${body}</script>`;
 
 // Fills the shell after transformIndexHtml, so Vite never rewrites URLs inside the rendered markup.
-// A failed render serves the shell as is, rendered by the client alone.
+// A failed render serves the shell with only the summary added, rendered by the client alone.
 export async function withServerRender(
   vite: ViteDevServer,
   { page, search }: { page: PageSource; search: string },
