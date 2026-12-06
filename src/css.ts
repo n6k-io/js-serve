@@ -2,7 +2,7 @@ import path from "node:path";
 import { readFileSync } from "node:fs";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
-import { SRC_DIR } from "./paths";
+import { SERVE_ROOT, SRC_DIR } from "./paths";
 
 export async function buildCss(
   mdxPath: string,
@@ -15,9 +15,11 @@ export async function buildCss(
   const css = `${base}\n${directives}`;
   const compiler = await compile(css, { base: SRC_DIR, onDependency() {} });
   const root =
-    compiler.root === "none" || compiler.root === null
+    compiler.root === "none"
       ? []
-      : [{ ...compiler.root, negated: false }];
+      : compiler.root === null
+        ? [{ base: SERVE_ROOT, pattern: "**/*", negated: false }]
+        : [{ ...compiler.root, negated: false }];
   const sources = [...root, ...compiler.sources];
   return compiler.build(new Scanner({ sources }).scan());
 }
