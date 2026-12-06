@@ -1,8 +1,20 @@
 import path from "node:path";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { SRC_DIR } from "./paths";
+
+function projectRoot(file: string): string {
+  const start = path.dirname(file);
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (
+      existsSync(path.join(dir, "package.json")) ||
+      existsSync(path.join(dir, ".git"))
+    )
+      return dir;
+    if (path.dirname(dir) === dir) return start;
+  }
+}
 
 export async function buildCss(
   mdxPath: string,
@@ -18,7 +30,7 @@ export async function buildCss(
     compiler.root === "none"
       ? []
       : compiler.root === null
-        ? [{ base: process.cwd(), pattern: "**/*", negated: false }]
+        ? [{ base: projectRoot(mdxPath), pattern: "**/*", negated: false }]
         : [{ ...compiler.root, negated: false }];
   const sources = [...root, ...compiler.sources];
   return compiler.build(new Scanner({ sources }).scan());
