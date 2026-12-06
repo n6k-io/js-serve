@@ -92,21 +92,21 @@ test("get_render rebuilds after the page file changes on disk", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "n6k-panel-"));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, "p.mdx");
-  writeFileSync(file, "# before\n");
+  writeFileSync(file, "# zqbeforezq\n");
   const mcp = started();
   await mcp.init(MCP_APPS);
   await mcp.call("set_page", { page: "p", path: file });
   const first = await structured(mcp, "get_render", { page: "p" });
-  expect(String(first?.module)).toContain("before");
+  expect(String(first?.module)).toContain("zqbeforezq");
 
-  writeFileSync(file, "# after\n");
+  writeFileSync(file, "# zqafterzq\n");
   let module = "";
-  for (let i = 0; i < 50 && !module.includes("after"); i++) {
+  for (let i = 0; i < 50 && !module.includes("zqafterzq"); i++) {
     await Bun.sleep(100);
     const render = await structured(mcp, "get_render", { page: "p" });
     module = String(render?.module);
   }
-  expect(module).toContain("after");
+  expect(module).toContain("zqafterzq");
 }, 120_000);
 
 let gateway: Subprocess | undefined;
