@@ -34,7 +34,9 @@ async function healthy(lock: Running): Promise<boolean> {
   }
 }
 
-function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
+export type PageServerOptions = ServeOptions & { oidcLogin: boolean };
+
+function spawnServer(options: PageServerOptions): ReturnType<typeof spawn> {
   const log = openSync(LOG, "a");
   const child = spawn(
     process.execPath,
@@ -46,6 +48,7 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
       "--host",
       options.hostname,
       ...(options.ssr === false ? ["--no-ssr"] : []),
+      ...(options.oidcLogin ? ["--oidc-login"] : []),
     ],
     { detached: true, stdio: ["ignore", log, log] },
   );
@@ -55,7 +58,7 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
 
 // The first caller to create LOCK starts the server; everyone else waits for its port.
 export async function findOrStartServer(
-  options: ServeOptions,
+  options: PageServerOptions,
 ): Promise<Running> {
   mkdirSync(UI_DIR, { recursive: true });
   const deadline = Date.now() + START_TIMEOUT_MS;
@@ -85,7 +88,7 @@ export async function findOrStartServer(
 export class PageServerClient {
   private lock: Running | undefined;
 
-  constructor(private readonly options: ServeOptions) {}
+  constructor(private readonly options: PageServerOptions) {}
 
   async baseUrl(): Promise<string> {
     if (!this.lock) await this.connect();

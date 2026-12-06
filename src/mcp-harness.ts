@@ -48,12 +48,21 @@ export function stopPageServer(home: string): void {
     }
 }
 
-export function spawnMcp(home: string, args: string[] = []) {
+export function spawnMcp(
+  home: string,
+  args: string[] = [],
+  env: Record<string, string> = {},
+) {
   const proc = Bun.spawn(["bun", CLI, "mcp", "--port", "0", ...args], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
-    env: { ...process.env, HOME: home, N6K_UI_GRACE_MS: String(GRACE_MS) },
+    env: {
+      ...process.env,
+      HOME: home,
+      N6K_UI_GRACE_MS: String(GRACE_MS),
+      ...env,
+    },
   });
   const lines: string[] = [];
   const waiting = new Map<number, (reply: Reply) => void>();

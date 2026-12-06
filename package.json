@@ -19,6 +19,7 @@
   },
   "scripts": {
     "test": "bun test",
+    "test:panel": "bun scripts/panel-check/index.ts",
     "tags": "bun scripts/tag-release.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

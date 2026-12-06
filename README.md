@@ -77,9 +77,13 @@ claude mcp add n6k-serve -- bunx @n6k.io/serve mcp
 claude mcp add n6k-serve -- bunx @n6k.io/serve mcp --port 4000
 ```
 
-`mcp` is driven over stdio by one MCP client. `set_page` adds a page;
-`show_page` shows it in the host's side panel (hosts that support MCP Apps),
-and `start_server` opens the port, serving pages at `/<page>/`. No port is
-open until `start_server`. It takes only `--port`, `--host`, `--origin` and `--no-ssr`. Data
-sources and pages are set with MCP tools (see `tools/list`); frontmatter
-`attach:` is ignored. The process exits when stdin closes.
+Every `mcp` process, from any host or chat, uses one shared page server. The
+first one starts it and records its port in `~/.n6k-ui/server.lock`; the
+others find it there. It shuts down 30 s after the last `mcp` process exits.
+Pages are stored in `~/.n6k/pages/<page>.mdx` and persist across restarts;
+each page's data sources come from its `attach:` frontmatter (`set_page`'s
+`attach` argument writes it). Pages are served at `/<page>/` with CORS `*`.
+In hosts that support MCP Apps, `set_page` and `show_page` show the page in
+the side panel. `--port` (default `54761`; `0` for random), `--host` and `--no-ssr` apply
+only when the process starts the page server. An `mcp` process exits when
+stdin closes.

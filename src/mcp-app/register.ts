@@ -43,7 +43,12 @@ export function shown(base: string, page: string, text: string) {
   const modules = [PREAMBLE, entryUrl(page)].map((m) => new URL(m, base).href);
   return {
     content: [{ type: "text" as const, text }],
-    structuredContent: { page, modules },
+    structuredContent: {
+      page,
+      status: "shown in the side panel",
+      url: new URL(`${page}/`, base).href,
+      modules,
+    },
     _meta: { ui: { resourceUri: PANEL_URI } },
   };
 }

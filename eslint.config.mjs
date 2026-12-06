@@ -47,6 +47,15 @@ export default [
     },
   },
   {
+    // A browser check run from the CLI: Chrome DevTools Protocol replies are untyped JSON.
+    files: ["scripts/panel-check/**"],
+    rules: {
+      "@typescript-eslint/consistent-type-assertions": "off",
+      "@typescript-eslint/no-explicit-any": "off",
+      "unicorn/no-process-exit": "off",
+    },
+  },
+  {
     // Copied from template: the @n6k.io/ui component set is cast to MDXComponents.
     files: ["src/mdx-components.tsx"],
     rules: { "@typescript-eslint/consistent-type-assertions": "off" },

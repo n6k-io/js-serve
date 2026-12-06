@@ -5,7 +5,7 @@ Pages
 - Every @n6k.io/ui component and control is in scope without imports. Find them with search_components and read props with describe_component.
 
 Data
-- A page declares its data sources in set_page's \`attach\` (or the same \`attach:\` map in its frontmatter): alias -> n6k(s)://host[:port] or ws(s)://… URL, or { path, catalog } (catalog defaults to the alias). Reference tables as \`alias.table\`.
+- A page declares its data sources in set_page's \`attach\` (or the same \`attach:\` map in its frontmatter): alias -> n6k(s)://host[:port] or ws(s)://… URL, or { path, catalog } where path is a URL or local path (catalog defaults to the alias). Several aliases can point at one server. Reference tables as \`alias.table\`.
 - Components read data via props such as \`data\` (a relation), \`value\` (a measure expression, e.g. \`sum(amount)\`) or \`query\` (full SQL).
 
 Controls

@@ -53,7 +53,8 @@ export type ServeOptions = {
   hostname: string;
   port: number;
   origins: string[];
-  token?: (alias: string) => Promise<string> | undefined;
+  // `url` is given only for server-side reads; the browser token route passes the alias alone.
+  token?: (alias: string, url?: string) => Promise<string> | undefined;
   secret?: string;
   ssr?: boolean;
   // Runs before every other route; true when it answered the request.
@@ -235,6 +236,7 @@ export async function startServer(
   const data = (options.ssr ?? true) ? serverData(options.token) : undefined;
   const vite = await createServer({
     root: SERVE_ROOT,
+    cacheDir: process.env.N6K_VITE_CACHE_DIR,
     configFile: false,
     envDir: false,
     publicDir: false,

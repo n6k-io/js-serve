@@ -7,7 +7,7 @@ import { INSTRUCTIONS } from "./mcp-instructions";
 import type { PageServerClient } from "./page-server-client";
 
 const SET_PAGE =
-  "Add or replace a page from mdx content and build it. `attach` maps an alias to a server URL (n6k(s):// or ws(s)://), or to { path, catalog }; it is written into the page's frontmatter, so pass it here or in frontmatter, not both. Pages persist across restarts. Returns the build error, if any. Where the host has a side panel, the page shows there and the result has no URL: give the user its URL (list_pages) only if they ask for a link or to publish it. Otherwise the result is the page's URL.";
+  "Add or replace a page from mdx content and build it. `attach` maps each alias the SQL uses (`biglake` in `biglake.sales.orders`) to its source: a server URL (n6k(s):// or ws(s)://) when the catalog has the alias's name, otherwise { path: URL, catalog }. Aliases can share one URL. It is written into the page's frontmatter, so pass it here or in frontmatter, not both. Pages persist across restarts. Returns the build error, if any. Where the host has a side panel, the page shows there: give the user its URL only if they ask for a link or to publish it. Otherwise the result is the page's URL.";
 
 const ATTACH = z
   .record(

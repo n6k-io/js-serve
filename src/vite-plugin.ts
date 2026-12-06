@@ -175,19 +175,20 @@ function pages(page: (key: string) => PageSource | undefined): Plugin {
 
 export const N6K_RESOLVE = { dedupe: ["react", "react-dom"] };
 
-// A dependency first seen after startup makes Vite reload every open page; the MCP panel, a blob: page, cannot reload.
+// A dependency first seen after startup makes Vite reload every open page; the MCP panel's
+// host-written document comes back empty from a reload. `include` lists what the scan misses.
 export const N6K_OPTIMIZE_DEPS = {
   entries: [
     path.join(SRC_DIR, "root.tsx"),
     path.join(SRC_DIR, "mdx-components.tsx"),
-    path.join(SRC_DIR, "mcp-app", "loader.ts"),
   ],
   include: [
     "react",
     "react-dom/client",
     "react/jsx-dev-runtime",
     "shiki",
-    "@modelcontextprotocol/ext-apps",
+    "@tanstack/react-query",
+    "lucide-react",
   ],
 };
 

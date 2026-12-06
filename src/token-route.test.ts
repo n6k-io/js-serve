@@ -116,8 +116,8 @@ test("page shell requires the secret cookie", async () => {
   expect(await ok.text()).toContain('<div id="root">');
 });
 
-test("--oidc-login is rejected by mcp and site", async () => {
-  for (const args of [["mcp"], ["site", "x.yml"]]) {
+test("--oidc-login is rejected by site", async () => {
+  for (const args of [["site", "x.yml"]]) {
     const proc = Bun.spawn(
       ["bun", `${import.meta.dir}/cli.ts`, ...args, "--oidc-login"],
       { stdin: "ignore", stdout: "pipe", stderr: "pipe" },

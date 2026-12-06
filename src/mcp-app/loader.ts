@@ -1,7 +1,10 @@
 import { App } from "@modelcontextprotocol/ext-apps";
 import { PANEL_FLAG } from "./panel-flag";
 
-const app = new App({ name: "n6k-serve", version: "1" });
+const app = new App(
+  { name: "n6k-serve", version: "1" },
+  { availableDisplayModes: ["inline", "fullscreen"] },
+);
 
 function fail(message: string): void {
   const root = document.querySelector("#root");

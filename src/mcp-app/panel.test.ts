@@ -74,7 +74,7 @@ test("panel tool and resource are listed from the start for every host", async (
   }
 }, 60_000);
 
-test("set_page returns the URL only without a panel", async () => {
+test("set_page returns the URL as text only without a panel", async () => {
   const plain = started();
   await plain.init();
   const plainSet = await plain.call("set_page", { page: "p", mdx: "# p\n" });
@@ -87,7 +87,11 @@ test("set_page returns the URL only without a panel", async () => {
     arguments: { page: "p", mdx: "# p\n" },
   });
   expect(reply.result?.content?.[0]?.text).toBe("set p");
-  expect(reply.result?.structuredContent?.page).toBe("p");
+  expect(reply.result?.structuredContent).toMatchObject({
+    page: "p",
+    status: "shown in the side panel",
+    url: expect.stringMatching(/^http:\/\/.*\/p\/$/),
+  });
   expect(reply.result?._meta).toEqual({
     ui: { resourceUri: "ui://n6k-serve/page" },
   });

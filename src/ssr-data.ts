@@ -19,7 +19,7 @@ export type ServerData = {
   stop: () => void;
 };
 
-type TokenFn = (alias: string) => Promise<string> | undefined;
+type TokenFn = (alias: string, url: string) => Promise<string> | undefined;
 
 type Native = {
   create: typeof import("@n6k.io/db/native/create-native-duckdb").createNativeDuckDB;
@@ -127,7 +127,7 @@ export function serverData(token?: TokenFn): ServerData {
         if (!url) throw new Error(`${ws} has no n6k:// form`);
         const secret = props.oidc?.includes(alias)
           ? await within(
-              token?.(alias) ?? Promise.reject(new Error("no token source")),
+              token?.(alias, ws) ?? Promise.reject(new Error("no token source")),
               "token",
             )
           : props.tokens[alias];

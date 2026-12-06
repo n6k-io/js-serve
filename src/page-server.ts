@@ -1,6 +1,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { PageStore, type Attach } from "./page-store";
+import { OidcLogins } from "./oidc";
 import { CONTROL_PREFIX, LOCK, readLock } from "./page-lock";
 import { readBody } from "./query-route";
 import {
@@ -24,6 +25,7 @@ function messageOf(err: unknown): string {
 export async function runPageServer(
   options: ServeOptions,
   version: string,
+  oidcLogin: boolean,
 ): Promise<void> {
   const token = Buffer.from(
     crypto.getRandomValues(new Uint8Array(32)),
@@ -31,7 +33,8 @@ export async function runPageServer(
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
-  const site = new PageStore((key) => reloadPage(server, key));
+  const site = new PageStore((key) => reloadPage(server, key), oidcLogin);
+  const logins = oidcLogin ? new OidcLogins() : undefined;
   const urlOf = (page: string) => new URL(`${page}/`, server.url).href;
 
   const hold = (req: IncomingMessage, res: ServerResponse) => {
@@ -114,6 +117,10 @@ export async function runPageServer(
     ...options,
     origins: ["*"],
     control,
+    token: (_alias, url) =>
+      logins && url
+        ? logins.sessionFor(url).then((session) => session.token())
+        : undefined,
   });
   writeFileSync(
     LOCK,

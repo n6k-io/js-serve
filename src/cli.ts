@@ -19,7 +19,7 @@ import { sourceUrl } from "./files-route";
 import { watchFile } from "./watch";
 import { startMcp } from "./mcp";
 import { runPageServer } from "./page-server";
-import { PageServerClient } from "./page-server-client";
+import { PageServerClient, type PageServerOptions } from "./page-server-client";
 import { OidcError, OidcLogins, type OidcSession } from "./oidc";
 import { LogoutError, logout } from "./logout";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "./paths";
@@ -52,9 +52,10 @@ function withServerFlags(cmd: Command): Command {
 // `--port` and `--host` apply only when this process starts the shared page server.
 function withPageServerFlags(cmd: Command): Command {
   return cmd
-    .option("--port <port>", "port for the page server", "0")
+    .option("--port <port>", "port for the page server", "54761")
     .option("--host <host>", "host for the page server", "127.0.0.1")
-    .option("--no-ssr", "serve pages without server rendering");
+    .option("--no-ssr", "serve pages without server rendering")
+    .option("--oidc-login", "sign in to data sources with OIDC", false);
 }
 
 function withDataFlags(cmd: Command): Command {
@@ -132,14 +133,18 @@ withPageServerFlags(program.command("mcp"))
   .description(
     "MCP server over stdio; pages are served by one shared page server",
   )
-  .action(async (flags: ServerFlags) => {
-    await serveMcp(serveOptions({ ...flags, origin: [] }));
+  .action(async ({ oidcLogin, ...flags }: ServerFlags & DataFlags) => {
+    await serveMcp({ ...serveOptions({ ...flags, origin: [] }), oidcLogin });
   });
 
 withPageServerFlags(program.command("page-server", { hidden: true }))
   .description("the shared page server that mcp processes start and use")
-  .action(async (flags: ServerFlags) => {
-    await runPageServer(serveOptions({ ...flags, origin: [] }), pkg.version);
+  .action(async (flags: ServerFlags & { oidcLogin: boolean }) => {
+    await runPageServer(
+      serveOptions({ ...flags, origin: [] }),
+      pkg.version,
+      flags.oidcLogin,
+    );
     process.exit(0);
   });
 
@@ -308,7 +313,7 @@ async function servePages(arg: string, options: ServeOptions): Promise<void> {
   });
 }
 
-async function serveMcp(options: ServeOptions): Promise<void> {
+async function serveMcp(options: PageServerOptions): Promise<void> {
   const pages = new PageServerClient(options);
   try {
     await pages.connect();
