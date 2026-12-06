@@ -33,7 +33,7 @@
     "@n6k.io/build": "^0.8.0",
     "@n6k.io/db": "^0.13.6",
     "@n6k.io/runtime": "^0.2.0",
-    "@n6k.io/ui": "^0.11.0",
+    "@n6k.io/ui": "^0.11.1",
     "@tailwindcss/node": "^4.3.5",
     "@tailwindcss/oxide": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",

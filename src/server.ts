@@ -30,6 +30,7 @@ import {
   type SecretProblem,
 } from "./secret";
 import { SERVE_NODE_MODULES, SERVE_ROOT, SRC_DIR } from "./paths";
+import { ROOT_DIV, withServerRender } from "./ssr";
 import {
   RELOAD_EVENT,
   cssId,
@@ -57,6 +58,7 @@ export type ServeOptions = {
   origins: string[];
   token?: (alias: string) => Promise<string> | undefined;
   secret?: string;
+  ssr?: boolean;
 };
 
 export type Server = {
@@ -77,7 +79,7 @@ function shell(page: ServedPage): string {
     ${FAVICON}
   </head>
   <body>
-    <div id="root"></div>
+    ${ROOT_DIV}
     <script type="module" src="${entryUrl(page.key)}"></script>
   </body>
 </html>`;
@@ -148,9 +150,11 @@ async function serveSite(
   vite: ViteDevServer,
   site: Site,
   res: ServerResponse,
-  pathname: string,
+  url: URL,
   refused: () => SecretProblem | undefined,
+  ssr: boolean,
 ): Promise<boolean> {
+  const { pathname } = url;
   const resolved = site.resolve(pathname);
   if (resolved?.kind === "redirect") {
     res.writeHead(308, { Location: resolved.to });
@@ -168,12 +172,11 @@ async function serveSite(
     send(res, 403, refusalPage(problem), html);
     return true;
   }
-  send(
-    res,
-    200,
-    await vite.transformIndexHtml(pathname, shell(resolved.page)),
-    html,
-  );
+  const base = await vite.transformIndexHtml(pathname, shell(resolved.page));
+  const body = ssr
+    ? await withServerRender(vite, resolved.page, url.search, base)
+    : base;
+  send(res, 200, body, html);
   return true;
 }
 
@@ -218,7 +221,8 @@ function routes(site: Site, options: ServeOptions, port: () => number): Plugin {
         check,
       );
     if (pathname === "/favicon.ico") return serveFavicon(res);
-    if (await serveSite(vite, site, res, pathname, check)) return;
+    if (await serveSite(vite, site, res, url, check, options.ssr ?? true))
+      return;
     if (serveFont(res, pathname)) return;
     const problem = check();
     if (problem) return send(res, 403, SECRET_MESSAGES[problem]);

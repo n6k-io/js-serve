@@ -12,8 +12,15 @@ import {
   type SocketSpec,
   type WsStatus,
 } from "@n6k.io/db";
-import { DuckDBProvider, QueryProvider } from "@n6k.io/ui/duckdb";
+import {
+  DuckDBProvider,
+  QueryProvider,
+  type Connect,
+  type MetadataFns,
+} from "@n6k.io/ui/duckdb";
 import { DuckDBConnectionGuard } from "@n6k.io/runtime";
+import type { QueryClient } from "@tanstack/react-query";
+import { SearchContext } from "./request";
 
 export type DataState = WsStatus | "connecting" | "sign-in";
 
@@ -80,12 +87,19 @@ export default function Root({
   tokens = {},
   catalogs = {},
   oidc = [],
+  client,
+  server,
+  search = null,
 }: {
   children: ReactNode;
   data?: Record<string, string>;
   tokens?: Record<string, string>;
   catalogs?: Record<string, string>;
   oidc?: string[];
+  client?: QueryClient;
+  // Server render: replaces the browser engine's connection; status and catalog states stay the engine's so markup and read keys match the client.
+  server?: { connect: Connect; metadataFns?: MetadataFns };
+  search?: string | null;
 }) {
   const [signingIn, setSigningIn] = useState<ReadonlySet<string>>(new Set());
   const [duckdb] = useState(() =>
@@ -115,10 +129,15 @@ export default function Root({
     ]),
   );
   return (
-    <QueryProvider>
-      <DuckDBProvider connect={duckdb.connect} metadataFns={duckdb.metadataFns}>
+    <QueryProvider client={client}>
+      <DuckDBProvider
+        connect={server?.connect ?? duckdb.connect}
+        metadataFns={server?.metadataFns ?? duckdb.metadataFns}
+      >
         <DataStatusContext value={status}>
-          <DuckDBConnectionGuard>{children}</DuckDBConnectionGuard>
+          <SearchContext value={search}>
+            <DuckDBConnectionGuard>{children}</DuckDBConnectionGuard>
+          </SearchContext>
         </DataStatusContext>
       </DuckDBProvider>
     </QueryProvider>

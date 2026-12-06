@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import { Code, Copy, Download, Ellipsis, FileText, Link2 } from "lucide-react";
 import { Button } from "@n6k.io/ui/components/ui/button";
 import {
@@ -10,6 +11,17 @@ import {
 import { download, fetchSource } from "./source";
 import type { View } from "./view";
 
+const unsubscribe = () => {};
+const subscribeNothing = () => unsubscribe;
+
+function useSecureContext(): boolean {
+  return useSyncExternalStore(
+    subscribeNothing,
+    () => isSecureContext,
+    () => false,
+  );
+}
+
 export function Menu({
   source,
   file,
@@ -21,6 +33,7 @@ export function Menu({
   view: View;
   onView: (view: View) => void;
 }) {
+  const secure = useSecureContext();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -42,14 +55,14 @@ export function Menu({
         )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          disabled={!isSecureContext}
+          disabled={!secure}
           onSelect={() => void navigator.clipboard.writeText(location.href)}
         >
           <Link2 />
           Copy link
         </DropdownMenuItem>
         <DropdownMenuItem
-          disabled={!isSecureContext}
+          disabled={!secure}
           onSelect={() =>
             void fetchSource(source).then((text) =>
               navigator.clipboard.writeText(text),
