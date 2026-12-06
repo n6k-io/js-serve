@@ -1,116 +1,93 @@
+import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
   RESOURCE_MIME_TYPE,
+  RESOURCE_URI_META_KEY,
   getUiCapability,
   registerAppResource,
   registerAppTool,
 } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
+import type { PageServerClient } from "../page-server-client";
 import { PagesError } from "../pages";
-import type { PageServer, ServedPage } from "../server";
-import { PANEL_URI } from "./panel";
-import { Panel, loaderHtml } from "./render";
+import { SERVE_ROOT, SRC_DIR } from "../paths";
+import { entryUrl } from "../vite-plugin";
+import { panelHtml } from "./panel-html";
 
-// Registered disabled before connect: the SDK refuses new capabilities after it.
-export function registerPanel(
-  mcp: McpServer,
-  server: PageServer,
-  pages: (key: string) => ServedPage | undefined,
-): { panel: Panel; enable: () => void } {
-  const panel = new Panel(server, pages);
-  const find = (page: string): ServedPage => {
-    const found = pages(page);
-    if (!found) throw new PagesError(`no page ${page}`);
-    return found;
-  };
-  const appOnly = {
-    ui: { resourceUri: PANEL_URI, visibility: ["app" as const] },
-  };
+export const PANEL_URI = "ui://n6k-serve/page";
+const PREAMBLE = path
+  .relative(SERVE_ROOT, path.join(SRC_DIR, "mcp-app", "preamble.ts"))
+  .split(path.sep)
+  .join("/");
 
-  const registered = [
-    registerAppTool(
-      mcp,
-      "show_page",
-      {
-        description:
-          "Show a page added with set_page in the host's side panel.",
-        inputSchema: z.object({ page: z.string() }),
-        _meta: {
-          ui: { resourceUri: PANEL_URI },
-          "com.google.antigravity/ui": {
-            entrypoints: [{ type: "aux_pane", title: "n6k" }],
+// The panel loads its modules from this server; hosts block origins its CSP does not list.
+function panelCsp(base: string) {
+  const { port } = new URL(base);
+  const hosts = ["127.0.0.1", "localhost"];
+  const http = hosts.map((h) => `http://${h}:${port}`);
+  return {
+    resourceDomains: http,
+    connectDomains: [...http, ...hosts.map((h) => `ws://${h}:${port}`)],
+  };
+}
+
+export const PANEL_META = {
+  ui: { resourceUri: PANEL_URI },
+  [RESOURCE_URI_META_KEY]: PANEL_URI,
+  "com.google.antigravity/ui": {
+    entrypoints: [{ type: "aux_pane", title: "n6k" }],
+  },
+};
+
+export function shown(base: string, page: string, text: string) {
+  const modules = [PREAMBLE, entryUrl(page)].map((m) => new URL(m, base).href);
+  return {
+    content: [{ type: "text" as const, text }],
+    structuredContent: { page, modules },
+    _meta: { ui: { resourceUri: PANEL_URI } },
+  };
+}
+
+export function hasPanel(mcp: McpServer): boolean {
+  const ui = getUiCapability(mcp.server.getClientCapabilities());
+  return ui?.mimeTypes?.includes(RESOURCE_MIME_TYPE) ?? false;
+}
+
+export function registerPanel(mcp: McpServer, pages: PageServerClient): void {
+  registerAppTool(
+    mcp,
+    "show_page",
+    {
+      description: "Show a page added with set_page in the side panel again.",
+      inputSchema: z.object({ page: z.string() }),
+      _meta: PANEL_META,
+    },
+    async ({ page }) => {
+      const listed = await pages.listPages();
+      if (!listed.some((p) => p.page === page))
+        throw new PagesError(`no page ${page}`);
+      return shown(await pages.baseUrl(), page, `showing ${page}`);
+    },
+  );
+  registerAppResource(
+    mcp,
+    "n6k page",
+    PANEL_URI,
+    { description: "Panel that shows an n6k-serve page." },
+    async () => ({
+      contents: [
+        {
+          uri: PANEL_URI,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: await panelHtml(),
+          _meta: {
+            ui: {
+              preferredDisplayMode: "fullscreen",
+              csp: panelCsp(await pages.baseUrl()),
+            },
           },
         },
-      },
-      ({ page }) => {
-        find(page);
-        return {
-          content: [{ type: "text", text: `showing ${page}` }],
-          structuredContent: { page },
-        };
-      },
-    ),
-    registerAppTool(
-      mcp,
-      "get_render",
-      {
-        description:
-          "Server render and client module of a page, for the panel.",
-        inputSchema: z.object({ page: z.string() }),
-        _meta: appOnly,
-      },
-      async ({ page }) => {
-        const render = await panel.render(find(page));
-        return {
-          content: [{ type: "text", text: `rendered ${page}` }],
-          structuredContent: render,
-        };
-      },
-    ),
-    registerAppTool(
-      mcp,
-      "query",
-      {
-        description:
-          "Run a page's SQL on the server, for the panel. Pass `next` back as `cursor` for the remaining rows.",
-        inputSchema: z.object({
-          page: z.string(),
-          sql: z.string(),
-          cursor: z.string().optional(),
-        }),
-        _meta: appOnly,
-      },
-      async ({ page, sql, cursor }) => ({
-        content: [
-          { type: "text", text: await panel.query(find(page), sql, cursor) },
-        ],
-      }),
-    ),
-    registerAppResource(
-      mcp,
-      "n6k page",
-      PANEL_URI,
-      { description: "Panel that shows an n6k-serve page." },
-      async () => ({
-        contents: [
-          {
-            uri: PANEL_URI,
-            mimeType: RESOURCE_MIME_TYPE,
-            text: await loaderHtml(),
-            _meta: { ui: { preferredDisplayMode: "fullscreen" } },
-          },
-        ],
-      }),
-    ),
-  ];
-  for (const r of registered) r.disable();
-
-  return {
-    panel,
-    enable: () => {
-      const ui = getUiCapability(mcp.server.getClientCapabilities());
-      if (!ui?.mimeTypes?.includes(RESOURCE_MIME_TYPE)) return;
-      for (const r of registered) r.enable();
-    },
-  };
+      ],
+    }),
+  );
 }

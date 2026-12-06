@@ -57,6 +57,7 @@ function entryModule(page: PageSource): string {
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { hydrate } from "@tanstack/react-query";
 import Root from ${JSON.stringify(path.join(SRC_DIR, "root.tsx"))};
+import { inPanel, panelTree } from ${JSON.stringify(path.join(SRC_DIR, "mcp-app", "panel-tree.tsx"))};
 import { newQueryClient } from ${JSON.stringify(path.join(SRC_DIR, "query-client.ts"))};
 import { CLIENT_DATA, STATE_ID } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
 import Layout from ${JSON.stringify(page.layout)};
@@ -66,11 +67,11 @@ document.querySelector(${JSON.stringify(`style[${SSR_STYLE_ATTR}]`)})?.remove();
 const client = newQueryClient();
 const state = document.getElementById(STATE_ID);
 if (state) hydrate(client, JSON.parse(state.textContent));
-const tree = createElement(
-  Root,
-  { ...${JSON.stringify(page.rootProps())}, client },
-  createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page)),
-);
+const props = ${JSON.stringify(page.rootProps())};
+const content = createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page));
+const tree = inPanel()
+  ? panelTree(${key}, Object.keys(props.data), client, content)
+  : createElement(Root, { ...props, client }, content);
 const container = document.getElementById("root");
 const onRecoverableError = (error) => {
   if (!String(error?.message).includes(CLIENT_DATA)) reportError(error);
@@ -173,6 +174,22 @@ function pages(page: (key: string) => PageSource | undefined): Plugin {
 }
 
 export const N6K_RESOLVE = { dedupe: ["react", "react-dom"] };
+
+// A dependency first seen after startup makes Vite reload every open page; the MCP panel, a blob: page, cannot reload.
+export const N6K_OPTIMIZE_DEPS = {
+  entries: [
+    path.join(SRC_DIR, "root.tsx"),
+    path.join(SRC_DIR, "mdx-components.tsx"),
+    path.join(SRC_DIR, "mcp-app", "loader.ts"),
+  ],
+  include: [
+    "react",
+    "react-dom/client",
+    "react/jsx-dev-runtime",
+    "shiki",
+    "@modelcontextprotocol/ext-apps",
+  ],
+};
 
 export function n6kServePlugins(
   page: (key: string) => PageSource | undefined,

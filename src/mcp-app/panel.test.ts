@@ -1,20 +1,17 @@
-import os from "node:os";
-import path from "node:path";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import type { Subprocess } from "bun";
-import { spawnMcp, type Mcp } from "../mcp-harness";
-import { decodeRow } from "./connect";
-import type { QueryReply } from "./panel";
+import { rmSync } from "node:fs";
+import { spawnMcp, stopPageServer, tempHome, type Mcp } from "../mcp-harness";
+import { QUERY_PREFIX, httpConnection } from "../query-wire";
 
 const MCP_APPS = {
   extensions: {
     "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
   },
 };
+const ORIGIN = { Origin: "https://abc.claudemcpcontent.com" };
 const N6KD = Bun.which("n6kd");
 const PORT = 20_000 + Math.floor(Math.random() * 20_000);
-const TOKEN = "panel-test-token";
 
 let cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -22,8 +19,17 @@ afterEach(() => {
   cleanup = [];
 });
 
-function started(): Mcp {
-  const mcp = spawnMcp();
+function home(): string {
+  const dir = tempHome();
+  cleanup.push(() => {
+    stopPageServer(dir);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+function started(dir = home()): Mcp {
+  const mcp = spawnMcp(dir);
   cleanup.push(() => mcp.proc.kill());
   return mcp;
 }
@@ -38,76 +44,105 @@ async function structured(mcp: Mcp, name: string, args: object) {
   return reply.result?.structuredContent;
 }
 
-test("panel tools and resource only for MCP Apps hosts", async () => {
-  const plain = started();
-  await plain.init();
-  expect(await names(plain)).not.toContain("show_page");
-  const none = await plain.request("resources/list", {});
-  expect(none.result?.resources).toEqual([]);
-
-  const mcp = started();
-  await mcp.init(MCP_APPS);
-  expect(await names(mcp)).toEqual(
-    expect.arrayContaining(["show_page", "get_render", "query"]),
-  );
-  const listed = await mcp.request("resources/list", {});
-  expect(listed.result?.resources?.map((r) => r.uri)).toEqual([
-    "ui://n6k-serve/page",
-  ]);
+async function panelHtml(mcp: Mcp) {
   const read = await mcp.request("resources/read", {
     uri: "ui://n6k-serve/page",
   });
   const [html] = read.result?.contents ?? [];
-  expect(html?.mimeType).toBe("text/html;profile=mcp-app");
-  expect(html?._meta).toEqual({ ui: { preferredDisplayMode: "fullscreen" } });
-  expect(html?.text).toContain('<script type="module">');
+  return html;
+}
+
+test("panel tool and resource are listed from the start for every host", async () => {
+  for (const capabilities of [{}, MCP_APPS]) {
+    const mcp = started();
+    await mcp.init(capabilities);
+    expect(await names(mcp)).toContain("show_page");
+    const listed = await mcp.request("resources/list", {});
+    expect(listed.result?.resources?.map((r) => r.uri)).toEqual([
+      "ui://n6k-serve/page",
+    ]);
+    const reply = await mcp.request("tools/list", {});
+    const setPage = reply.result?.tools?.find((t) => t.name === "set_page");
+    expect(setPage?._meta).toMatchObject({
+      ui: { resourceUri: "ui://n6k-serve/page" },
+    });
+    expect(
+      mcp.lines.some((line) =>
+        line.includes("notifications/tools/list_changed"),
+      ),
+    ).toBe(false);
+  }
 }, 60_000);
 
-test("show_page and get_render", async () => {
+test("set_page returns the URL only without a panel", async () => {
+  const plain = started();
+  await plain.init();
+  const plainSet = await plain.call("set_page", { page: "p", mdx: "# p\n" });
+  expect(plainSet.text).toMatch(/^http:\/\/.*\/p\/$/);
+
   const mcp = started();
   await mcp.init(MCP_APPS);
+  const reply = await mcp.request("tools/call", {
+    name: "set_page",
+    arguments: { page: "p", mdx: "# p\n" },
+  });
+  expect(reply.result?.content?.[0]?.text).toBe("set p");
+  expect(reply.result?.structuredContent?.page).toBe("p");
+  expect(reply.result?._meta).toEqual({
+    ui: { resourceUri: "ui://n6k-serve/page" },
+  });
+}, 60_000);
+
+test("panel HTML is self-contained and the same from every mcp process", async () => {
+  const dir = home();
+  const mcp = started(dir);
+  const other = started(dir);
+  await Promise.all([mcp.init(MCP_APPS), other.init(MCP_APPS)]);
+  const html = await panelHtml(mcp);
+  expect(await panelHtml(other)).toEqual(html);
+  expect(html?.mimeType).toBe("text/html;profile=mcp-app");
+  const text = html?.text ?? "";
+  expect(text).not.toMatch(/<script[^>]+src=/);
+  expect(text).toContain("ui/initialize");
+
   const unknown = await mcp.call("show_page", { page: "nope" });
   expect(unknown.isError).toBe(true);
-  await mcp.call("set_page", {
-    page: "p",
-    mdx: '# hello panel\n\n::Slider[n]{label="N" min=1 max=10 default=5}\n',
+  await mcp.call("set_page", { page: "p", mdx: "# hello panel\n" });
+  const shown = await structured(mcp, "show_page", { page: "p" });
+  expect(shown?.page).toBe("p");
+  const [preamble, entry] = shown?.modules as string[];
+  const { port } = new URL(entry!);
+  expect(html?._meta).toEqual({
+    ui: {
+      preferredDisplayMode: "fullscreen",
+      csp: {
+        resourceDomains: [
+          `http://127.0.0.1:${port}`,
+          `http://localhost:${port}`,
+        ],
+        connectDomains: [
+          `http://127.0.0.1:${port}`,
+          `http://localhost:${port}`,
+          `ws://127.0.0.1:${port}`,
+          `ws://localhost:${port}`,
+        ],
+      },
+    },
   });
-  expect(await structured(mcp, "show_page", { page: "p" })).toEqual({
-    page: "p",
-  });
 
-  const render = await structured(mcp, "get_render", { page: "p" });
-  expect(render?.html).toContain("hello panel");
-  expect(render?.css).toContain("--");
-  expect(render?.aliases).toEqual([]);
-  const code = String(render?.module);
-  expect(code).not.toContain("duckdb-browser");
-  expect(code.length).toBeLessThan(2_000_000);
+  const pre = await fetch(preamble!, { headers: ORIGIN });
+  expect(pre.headers.get("access-control-allow-origin")).toBe("*");
+  const refreshUrl = /import "([^"]*plugin-react\/preamble)"/.exec(
+    await pre.text(),
+  )?.[1];
+  const refresh = await fetch(new URL(refreshUrl!, preamble));
+  expect(await refresh.text()).toContain("injectIntoGlobalHook(window)");
 
-  const noData = await mcp.call("query", { page: "p", sql: "SELECT 1" });
-  expect(noData.isError).toBe(true);
-}, 120_000);
-
-test("get_render rebuilds after the page file changes on disk", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "n6k-panel-"));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
-  const file = path.join(dir, "p.mdx");
-  writeFileSync(file, "# zqbeforezq\n");
-  const mcp = started();
-  await mcp.init(MCP_APPS);
-  await mcp.call("set_page", { page: "p", path: file });
-  const first = await structured(mcp, "get_render", { page: "p" });
-  expect(String(first?.module)).toContain("zqbeforezq");
-
-  writeFileSync(file, "# zqafterzq\n");
-  let module = "";
-  for (let i = 0; i < 50 && !module.includes("zqafterzq"); i++) {
-    await Bun.sleep(100);
-    const render = await structured(mcp, "get_render", { page: "p" });
-    module = String(render?.module);
-  }
-  expect(module).toContain("zqafterzq");
-}, 120_000);
+  const loaded = await fetch(entry!, { headers: ORIGIN });
+  expect(loaded.status).toBe(200);
+  expect(loaded.headers.get("access-control-allow-origin")).toBe("*");
+  expect(await loaded.text()).toContain("panelTree");
+}, 60_000);
 
 let gateway: Subprocess | undefined;
 
@@ -120,8 +155,6 @@ beforeAll(async () => {
       "CREATE TABLE big AS SELECT i AS id, repeat('x', 40) AS pad FROM range(100000) t(i)",
       "--addr",
       `127.0.0.1:${PORT}`,
-      "--api-key",
-      TOKEN,
     ],
     { stdout: "ignore", stderr: "ignore" },
   );
@@ -139,41 +172,41 @@ beforeAll(async () => {
 afterAll(() => gateway?.kill());
 
 test.skipIf(!N6KD)(
-  "server data in get_render; query splits large results",
+  "query endpoint runs a page's SQL on server data",
   async () => {
     const mcp = started();
     await mcp.init(MCP_APPS);
-    const attached = await mcp.call("set_data", {
-      alias: "db",
-      url: `ws://127.0.0.1:${PORT}/ws`,
-      token: TOKEN,
-      catalog: "memory",
+    const attached = await mcp.call("set_page", {
+      page: "big",
+      mdx: "# Big\n",
+      attach: { db: { path: `ws://127.0.0.1:${PORT}/ws`, catalog: "memory" } },
     });
     expect(attached.isError).toBe(false);
-    await mcp.call("set_page", {
-      page: "big",
-      mdx: '# Big\n\n<Table query="SELECT id FROM db.big ORDER BY id LIMIT 3" />\n',
-    });
-    const render = await structured(mcp, "get_render", { page: "big" });
-    expect(render?.aliases).toEqual(["db"]);
-    expect(render?.state).toBeDefined();
+    const listed = await mcp.call("list_pages");
+    const [{ url: page }] = JSON.parse(listed.text) as { url: string }[];
+    const url = new URL(`${QUERY_PREFIX}big`, page).href;
 
-    const sql = "SELECT * FROM db.big ORDER BY id";
-    const query = async (cursor?: string): Promise<QueryReply> => {
-      const reply = await mcp.call("query", { page: "big", sql, cursor });
-      expect(reply.isError).toBe(false);
-      return JSON.parse(reply.text, decodeRow);
-    };
-    let reply = await query();
-    expect(reply.fields.map((f) => f.name)).toEqual(["id", "pad"]);
-    expect(reply.next).toBeDefined();
-    const rows = [...reply.rows];
-    while (reply.next) {
-      reply = await query(reply.next);
-      rows.push(...reply.rows);
-    }
+    const cors = await fetch(url, {
+      method: "POST",
+      body: "SELECT 1 AS x",
+      headers: ORIGIN,
+    });
+    expect(cors.headers.get("access-control-allow-origin")).toBe("*");
+
+    const conn = httpConnection(url);
+    const result = await conn.query("SELECT * FROM db.big ORDER BY id");
+    expect(result.schema.fields.map((f) => f.name)).toEqual(["id", "pad"]);
+    const records = result.toArray();
+    const rows = records.map((r) => r.toJSON());
     expect(rows).toHaveLength(100_000);
     expect(rows[99_999]?.id).toBe(99_999n);
+
+    expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
+    const missing = await fetch(new URL(`${QUERY_PREFIX}nope`, page), {
+      method: "POST",
+      body: "SELECT 1",
+    });
+    expect(missing.status).toBe(404);
   },
   120_000,
 );

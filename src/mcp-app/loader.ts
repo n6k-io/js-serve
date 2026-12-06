@@ -1,49 +1,29 @@
 import { App } from "@modelcontextprotocol/ext-apps";
-import type { Render } from "./panel";
+import { PANEL_FLAG } from "./panel-flag";
 
 const app = new App({ name: "n6k-serve", version: "1" });
-const root = document.querySelector("#root")!;
-
-function isRender(value: unknown): value is Render {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "html" in value &&
-    "module" in value
-  );
-}
 
 function fail(message: string): void {
-  root.textContent = message;
+  const root = document.querySelector("#root");
+  if (root) root.textContent = message;
+}
+
+function modulesOf(content: unknown): string[] | undefined {
+  if (typeof content !== "object" || content === null) return undefined;
+  if (!("modules" in content) || !Array.isArray(content.modules))
+    return undefined;
+  return content.modules.filter((m): m is string => typeof m === "string");
 }
 
 app.ontoolresult = async (result) => {
-  const content: unknown = result.structuredContent;
-  const page =
-    typeof content === "object" && content !== null && "page" in content
-      ? content.page
-      : undefined;
-  if (typeof page !== "string") return fail("n6k: no page in tool result");
-  window.__n6k = { app, page };
-  const reply = await app.callServerTool({
-    name: "get_render",
-    arguments: { page },
-  });
-  if (reply.isError) {
-    const text = reply.content.find((c) => c.type === "text");
-    return fail(text?.type === "text" ? text.text : "n6k: get_render failed");
+  const modules = modulesOf(result.structuredContent);
+  if (!modules?.length) return fail("n6k: no page in tool result");
+  Object.assign(globalThis, { [PANEL_FLAG]: true });
+  try {
+    for (const url of modules) await import(/* @vite-ignore */ url);
+  } catch (err) {
+    fail(`n6k: ${err instanceof Error ? err.message : String(err)}`);
   }
-  const render = reply.structuredContent;
-  if (!isRender(render)) return fail("n6k: get_render returned no render");
-  window.__n6k.render = render;
-  const style = document.createElement("style");
-  style.textContent = render.css;
-  document.head.append(style);
-  root.innerHTML = render.html;
-  const script = document.createElement("script");
-  script.type = "module";
-  script.textContent = render.module;
-  document.body.append(script);
 };
 
 void app.connect();

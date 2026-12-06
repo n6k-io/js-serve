@@ -21,7 +21,9 @@ import {
   secretProblem,
   type SecretProblem,
 } from "./secret";
-import { SERVE_NODE_MODULES, SERVE_ROOT, SRC_DIR } from "./paths";
+import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
+import { serveQuery } from "./query-route";
+import { QUERY_PREFIX } from "./query-wire";
 import { shell, withServerRender } from "./ssr";
 import { serverData, type ServerData } from "./ssr-data";
 import { stderrLogger } from "./vite-log";
@@ -29,6 +31,7 @@ import {
   RELOAD_EVENT,
   cssId,
   entryId,
+  N6K_OPTIMIZE_DEPS,
   N6K_RESOLVE,
   n6kServePlugins,
   type PageSource,
@@ -53,18 +56,20 @@ export type ServeOptions = {
   token?: (alias: string) => Promise<string> | undefined;
   secret?: string;
   ssr?: boolean;
+  // Runs before every other route; true when it answered the request.
+  control?: (
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+  ) => Promise<boolean>;
 };
 
-export type Address = { url: string; port: number };
-
-export type PageServer = {
+export type Server = {
+  url: string;
+  port: number;
   vite: ViteDevServer;
-  data: ServerData | undefined;
-  listen: () => Promise<Address>;
   stop: () => Promise<void>;
 };
-
-export type Server = PageServer & Address;
 
 export const TOKEN_PREFIX = "/_n6k/token/";
 export function send(
@@ -175,6 +180,7 @@ function routes(
     next: () => void,
   ): Promise<void> => {
     const url = new URL(req.url ?? "/", "http://n6k");
+    if (options.control && (await options.control(req, res, url))) return;
     const { pathname } = url;
     const cookie = secretCookie(port());
     if (options.secret !== undefined && url.searchParams.has(SECRET_PARAM))
@@ -192,6 +198,15 @@ function routes(
         site,
         res,
         pathname.slice(SOURCE_PREFIX.length),
+        check,
+      );
+    if (pathname.startsWith(QUERY_PREFIX))
+      return serveQuery(
+        site,
+        data,
+        req,
+        res,
+        pathname.slice(QUERY_PREFIX.length),
         check,
       );
     if (pathname === "/favicon.ico") return serveFavicon(res);
@@ -212,10 +227,10 @@ function routes(
   };
 }
 
-export async function createPageServer(
+export async function startServer(
   site: Site,
   options: ServeOptions,
-): Promise<PageServer> {
+): Promise<Server> {
   let port = options.port;
   const data = (options.ssr ?? true) ? serverData(options.token) : undefined;
   const vite = await createServer({
@@ -234,35 +249,30 @@ export async function createPageServer(
       ...n6kServePlugins(site.page),
     ],
     resolve: N6K_RESOLVE,
-    optimizeDeps: {
-      entries: [`${SRC_DIR}/root.tsx`, `${SRC_DIR}/mdx-components.tsx`],
-      include: ["react", "react-dom/client", "react/jsx-dev-runtime", "shiki"],
-    },
+    optimizeDeps: N6K_OPTIMIZE_DEPS,
     server: {
       host: options.hostname,
       port: options.port,
       strictPort: true,
-      ...(options.origins.length > 0 && { cors: { origin: options.origins } }),
+      ...(options.origins.length > 0 && {
+        cors: {
+          origin: options.origins.includes("*") ? "*" : options.origins,
+        },
+      }),
       fs: { allow: [SERVE_ROOT, ...SERVE_NODE_MODULES] },
     },
   });
-  let address: Promise<Address> | undefined;
-  const open = async (): Promise<Address> => {
-    await vite.listen();
-    const bound = vite.httpServer?.address();
-    if (!bound || typeof bound === "string")
-      throw new Error("vite: no TCP address after listen");
-    port = bound.port;
-    // Modules transformed before listen predate the dep optimizer; their ?v= hashes would 504.
-    vite.environments.client.moduleGraph.invalidateAll();
-    const url =
-      vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
-    return { url, port };
-  };
+  await vite.listen();
+  const address = vite.httpServer?.address();
+  if (!address || typeof address === "string")
+    throw new Error("vite: no TCP address after listen");
+  port = address.port;
+  const url =
+    vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
   return {
+    url,
+    port,
     vite,
-    data,
-    listen: () => (address ??= open()),
     stop: async () => {
       data?.stop();
       await vite.close();
@@ -270,15 +280,7 @@ export async function createPageServer(
   };
 }
 
-export async function startServer(
-  site: Site,
-  options: ServeOptions,
-): Promise<Server> {
-  const server = await createPageServer(site, options);
-  return { ...server, ...(await server.listen()) };
-}
-
-function invalidate(server: PageServer, key: string): void {
+function invalidate(server: Server, key: string): void {
   const { moduleGraph } = server.vite.environments.client;
   for (const id of [entryId(key), cssId(key)]) {
     const mod = moduleGraph.getModuleById(id);
@@ -286,7 +288,7 @@ function invalidate(server: PageServer, key: string): void {
   }
 }
 
-export function reloadPage(server: PageServer, key: string): void {
+export function reloadPage(server: Server, key: string): void {
   invalidate(server, key);
   server.vite.environments.client.hot.send(RELOAD_EVENT, key);
 }
@@ -296,7 +298,7 @@ export function reloadPage(server: PageServer, key: string): void {
 // from the entry lets import analysis mark the page file as servable. The file
 // may have just been written, ahead of the watcher event that would invalidate it.
 export async function checkPage(
-  server: PageServer,
+  server: Server,
   page: ServedPage,
 ): Promise<void> {
   const client = server.vite.environments.client;

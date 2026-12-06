@@ -1,4 +1,6 @@
+import os from "node:os";
 import path from "node:path";
+import { mkdtempSync, readFileSync } from "node:fs";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
 
@@ -7,8 +9,9 @@ export type Reply = {
   result?: {
     content?: { text: string }[];
     structuredContent?: Record<string, unknown>;
+    _meta?: unknown;
     isError?: boolean;
-    tools?: { name: string }[];
+    tools?: { name: string; description?: string; _meta?: unknown }[];
     resources?: { uri: string }[];
     contents?: { mimeType: string; text: string; _meta?: unknown }[];
     instructions?: string;
@@ -17,11 +20,40 @@ export type Reply = {
 
 export type Mcp = ReturnType<typeof spawnMcp>;
 
-export function spawnMcp(args: string[] = []) {
+export const GRACE_MS = 500;
+
+// A fresh HOME isolates the shared page server's lock and pages per test.
+export function tempHome(): string {
+  return mkdtempSync(path.join(os.tmpdir(), "n6k-serve-home-"));
+}
+
+export function pageServerPid(home: string): number | undefined {
+  try {
+    const lock: { pid?: number; port?: number } = JSON.parse(
+      readFileSync(path.join(home, ".n6k-ui", "server.lock"), "utf8"),
+    );
+    return lock.port === undefined ? undefined : lock.pid;
+  } catch {
+    return undefined;
+  }
+}
+
+export function stopPageServer(home: string): void {
+  const pid = pageServerPid(home);
+  if (pid !== undefined)
+    try {
+      process.kill(pid);
+    } catch {
+      // already gone
+    }
+}
+
+export function spawnMcp(home: string, args: string[] = []) {
   const proc = Bun.spawn(["bun", CLI, "mcp", "--port", "0", ...args], {
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",
+    env: { ...process.env, HOME: home, N6K_UI_GRACE_MS: String(GRACE_MS) },
   });
   const lines: string[] = [];
   const waiting = new Map<number, (reply: Reply) => void>();

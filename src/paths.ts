@@ -1,3 +1,4 @@
+import os from "node:os";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -26,6 +27,9 @@ export const SERVE_NODE_MODULES = nodeModulesChain(SERVE_ROOT);
 export function servePackageDir(name: string): string {
   return path.dirname(Bun.resolveSync(`${name}/package.json`, SRC_DIR));
 }
+
+export const UI_DIR = path.join(os.homedir(), ".n6k-ui");
+export const PAGES_DIR = path.join(os.homedir(), ".n6k", "pages");
 
 export const DEFAULT_LAYOUT = path.join(SRC_DIR, "layouts", "default.tsx");
 export const BARE_LAYOUT = path.join(SRC_DIR, "layouts", "bare.tsx");
