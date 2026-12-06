@@ -1,7 +1,11 @@
+import os from "node:os";
+import path from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import type { Subprocess } from "bun";
-import { spawnMcp, type Mcp } from "../mcp-spawn.test-util";
-import { decodeRow, type QueryReply } from "./panel";
+import { spawnMcp, type Mcp } from "../mcp-harness";
+import { decodeRow } from "./connect";
+import type { QueryReply } from "./panel";
 
 const MCP_APPS = {
   extensions: {
@@ -82,6 +86,27 @@ test("show_page and get_render", async () => {
 
   const noData = await mcp.call("query", { page: "p", sql: "SELECT 1" });
   expect(noData.isError).toBe(true);
+}, 120_000);
+
+test("get_render rebuilds after the page file changes on disk", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "n6k-panel-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "p.mdx");
+  writeFileSync(file, "# before\n");
+  const mcp = started();
+  await mcp.init(MCP_APPS);
+  await mcp.call("set_page", { page: "p", path: file });
+  const first = await structured(mcp, "get_render", { page: "p" });
+  expect(String(first?.module)).toContain("before");
+
+  writeFileSync(file, "# after\n");
+  let module = "";
+  for (let i = 0; i < 50 && !module.includes("after"); i++) {
+    await Bun.sleep(100);
+    const render = await structured(mcp, "get_render", { page: "p" });
+    module = String(render?.module);
+  }
+  expect(module).toContain("after");
 }, 120_000);
 
 let gateway: Subprocess | undefined;

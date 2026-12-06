@@ -177,7 +177,7 @@ export function startMcp(
     "set_page",
     {
       description:
-        "Add or replace a page from an absolute .mdx path or inline mdx content (exactly one) and build it. Returns ok or the build error.",
+        "Add or replace a page from an absolute .mdx path or inline mdx content (exactly one) and build it. Returns the build error, if any.",
       inputSchema: z.object({
         page: z.string(),
         path: z.string().optional(),
@@ -202,7 +202,7 @@ export function startMcp(
       }
       panel.invalidate(page);
       await checkPage(server, site.set(page, abs));
-      return text("ok");
+      return text(`set ${page}`);
     },
   );
 
@@ -256,7 +256,7 @@ export function startMcp(
   mcp.registerTool(
     "remove_page",
     {
-      description: "Stop serving a page.",
+      description: "Remove a page.",
       inputSchema: z.object({ page: z.string() }),
     },
     ({ page }) => {

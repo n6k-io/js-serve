@@ -1,34 +1,9 @@
-import {
-  createContext,
-  useContext,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { duckdbBundle } from "virtual:n6k-duckdb-bundle";
-import {
-  N6kDuckDB,
-  type DatabaseSpec,
-  type SocketSpec,
-  type WsStatus,
-} from "@n6k.io/db";
-import {
-  DuckDBProvider,
-  QueryProvider,
-  type Connect,
-  type MetadataFns,
-} from "@n6k.io/ui/duckdb";
-import { DuckDBConnectionGuard } from "@n6k.io/runtime";
+import { N6kDuckDB, type DatabaseSpec, type SocketSpec } from "@n6k.io/db";
+import type { Connect, MetadataFns } from "@n6k.io/ui/duckdb";
 import type { QueryClient } from "@tanstack/react-query";
-import { SearchContext } from "./request";
-
-export type DataState = WsStatus | "connecting" | "sign-in";
-
-const DataStatusContext = createContext<Record<string, DataState>>({});
-
-export function useDataStatus(): Record<string, DataState> {
-  return useContext(DataStatusContext);
-}
+import { DataTree, type DataState } from "./data-tree";
 
 type SignIn = (alias: string, waiting: boolean) => void;
 
@@ -130,17 +105,14 @@ export default function Root({
     ]),
   );
   return (
-    <QueryProvider client={client}>
-      <DuckDBProvider
-        connect={server?.connect ?? duckdb.connect}
-        metadataFns={server?.metadataFns ?? duckdb.metadataFns}
-      >
-        <DataStatusContext value={status}>
-          <SearchContext value={search}>
-            <DuckDBConnectionGuard>{children}</DuckDBConnectionGuard>
-          </SearchContext>
-        </DataStatusContext>
-      </DuckDBProvider>
-    </QueryProvider>
+    <DataTree
+      client={client}
+      connect={server?.connect ?? duckdb.connect}
+      metadataFns={server?.metadataFns ?? duckdb.metadataFns}
+      status={status}
+      search={search}
+    >
+      {children}
+    </DataTree>
   );
 }

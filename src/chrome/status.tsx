@@ -8,7 +8,7 @@ import {
   PopoverTrigger,
 } from "@n6k.io/ui/components/ui/popover";
 import { SUMMARY_ID, type ServerRender } from "../request";
-import { useDataStatus, type DataState } from "../root";
+import { useDataStatus, type DataState } from "../data-tree";
 
 type Level = "none" | "ok" | "pending" | "warn" | "error";
 type Row = { label: string; level: Level; detail: string };

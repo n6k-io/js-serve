@@ -1,21 +1,21 @@
 import path from "node:path";
-import { build, type Plugin, type Rollup } from "vite";
-import react from "@vitejs/plugin-react";
+import { build, type PluginOption, type Rollup } from "vite";
 import { SERVE_ROOT, SRC_DIR, BARE_LAYOUT } from "../paths";
 import { renderPage } from "../ssr";
 import type { PageServer, ServedPage } from "../server";
-import { n6kServePlugins, type PageSource } from "../vite-plugin";
-import { encodeValue, type QueryReply, type Render } from "./panel";
 import { stderrLogger } from "../vite-log";
+import { N6K_RESOLVE, n6kServePlugins, type PageSource } from "../vite-plugin";
+import { TAG, type QueryReply, type Render } from "./panel";
 
 const ENTRY = "\0n6k-panel-entry";
-const ROOT = path.join(SRC_DIR, "root.tsx");
-const PANEL_ROOT = path.join(SRC_DIR, "mcp-app", "panel-root.tsx");
+const NO_DUCKDB = "\0n6k-panel-no-duckdb";
 const MOUNT = path.join(SRC_DIR, "mcp-app", "mount.tsx");
 const LOADER = path.join(SRC_DIR, "mcp-app", "loader.ts");
 const MAX_REPLY = 1_500_000;
 
-function panelEntry(file: string): Plugin {
+type Bundle = { code: string; css: string };
+
+function panelEntry(file: string): PluginOption {
   return {
     name: "n6k-panel-entry",
     resolveId: (source) => (source === ENTRY ? ENTRY : undefined),
@@ -29,35 +29,22 @@ mount(Page);
   };
 }
 
-const NO_DUCKDB = "\0n6k-panel-no-duckdb";
-
-// The panel has no browser DuckDB: src/root.tsx becomes panel-root.tsx, and
-// @n6k.io/runtime's own root (bundled via its index, never rendered) gets an empty wasm bundle.
-function panelRoot(): Plugin {
+// @n6k.io/runtime's index pulls in its root, which imports the wasm bundle; the panel never renders it.
+function noDuckdbBundle(): PluginOption {
   return {
-    name: "n6k-panel-root",
+    name: "n6k-panel-no-duckdb",
     enforce: "pre",
+    resolveId: (source) =>
+      source === "virtual:n6k-duckdb-bundle" ? NO_DUCKDB : undefined,
     load: (id) =>
       id === NO_DUCKDB
         ? "export const duckdbBundle = { mainModule: '', mainWorker: null, pthreadWorker: null };"
         : undefined,
-    async resolveId(source, importer, options) {
-      if (source === "virtual:n6k-duckdb-bundle") return NO_DUCKDB;
-      if (!/root(\.tsx)?$/.test(source)) return;
-      const resolved = await this.resolve(source, importer, {
-        ...options,
-        skipSelf: true,
-      });
-      return resolved?.id === ROOT ? PANEL_ROOT : undefined;
-    },
   };
 }
 
 // One self-contained ES module: the panel blocks module imports from blob: and remote URLs.
-async function buildModule(
-  page: PageSource,
-  pages: (key: string) => PageSource | undefined,
-): Promise<{ code: string; css: string }> {
+async function bundle(input: string, plugins: PluginOption[]): Promise<Bundle> {
   const out = await build({
     root: SERVE_ROOT,
     configFile: false,
@@ -66,13 +53,8 @@ async function buildModule(
     logLevel: "warn",
     customLogger: stderrLogger(),
     mode: "production",
-    plugins: [
-      panelRoot(),
-      panelEntry(page.file),
-      ...n6kServePlugins(pages),
-      react({ include: /\.(mdx|[jt]sx?)$/ }),
-    ],
-    resolve: { dedupe: ["react", "react-dom"] },
+    plugins,
+    resolve: N6K_RESOLVE,
     build: {
       write: false,
       minify: true,
@@ -80,7 +62,7 @@ async function buildModule(
       cssCodeSplit: false,
       assetsInlineLimit: Number.MAX_SAFE_INTEGER,
       rolldownOptions: {
-        input: ENTRY,
+        input,
         output: { format: "es", codeSplitting: false },
       },
     },
@@ -90,7 +72,7 @@ async function buildModule(
   const chunk = files.find(
     (f): f is Rollup.OutputChunk => f.type === "chunk" && f.isEntry,
   );
-  if (!chunk) throw new Error(`panel build ${page.file}: no entry chunk`);
+  if (!chunk) throw new Error(`panel build ${input}: no entry chunk`);
   const css = files
     .filter(
       (f): f is Rollup.OutputAsset =>
@@ -101,20 +83,23 @@ async function buildModule(
   return { code: chunk.code, css };
 }
 
+function buildModule(
+  page: PageSource,
+  pages: (key: string) => PageSource | undefined,
+): Promise<Bundle> {
+  return bundle(ENTRY, [
+    noDuckdbBundle(),
+    panelEntry(page.file),
+    ...n6kServePlugins(pages),
+  ]);
+}
+
 let loader: Promise<string> | undefined;
 
 export function loaderHtml(): Promise<string> {
   return (loader ??= (async () => {
-    const result = await Bun.build({
-      entrypoints: [LOADER],
-      target: "browser",
-      format: "esm",
-      minify: true,
-    });
-    if (!result.success)
-      throw new AggregateError(result.logs, "panel loader build failed");
-    const built = await result.outputs[0]!.text();
-    const js = built.replaceAll("</script", String.raw`<\/script`);
+    const { code } = await bundle(LOADER, []);
+    const js = code.replaceAll("</script", String.raw`<\/script`);
     return `<!doctype html>
 <html lang="en">
   <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /></head>
@@ -126,11 +111,22 @@ export function loaderHtml(): Promise<string> {
   }));
 }
 
+function encodeValue(value: unknown): unknown {
+  if (typeof value === "bigint")
+    return { [TAG]: "bigint", v: value.toString() };
+  if (value instanceof Date) return { [TAG]: "date", v: value.getTime() };
+  if (value instanceof Uint8Array)
+    return { [TAG]: "bytes", v: Buffer.from(value).toString("base64") };
+  if (Array.isArray(value)) return value.map((v) => encodeValue(v));
+  if (typeof value === "object" && value !== null)
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [k, encodeValue(v)]),
+    );
+  return value;
+}
+
 export class Panel {
-  private readonly modules = new Map<
-    string,
-    Promise<{ code: string; css: string }>
-  >();
+  private readonly modules = new Map<string, Promise<Bundle>>();
   private readonly cursors = new Map<
     string,
     { page: string; fields: QueryReply["fields"]; rows: string[] }
@@ -140,13 +136,15 @@ export class Panel {
   constructor(
     private readonly server: PageServer,
     private readonly pages: (key: string) => ServedPage | undefined,
-  ) {}
+  ) {
+    server.vite.watcher.on("change", () => this.modules.clear());
+  }
 
   invalidate(key: string): void {
     this.modules.delete(key);
   }
 
-  private module(page: ServedPage): Promise<{ code: string; css: string }> {
+  private module(page: ServedPage): Promise<Bundle> {
     let built = this.modules.get(page.key);
     if (!built) {
       built = buildModule(page, this.pages);
@@ -200,7 +198,6 @@ export class Panel {
     }
   }
 
-  // Rows are pre-encoded so a reply can be cut by size; the rest waits under a cursor.
   private reply(
     page: string,
     fields: QueryReply["fields"],

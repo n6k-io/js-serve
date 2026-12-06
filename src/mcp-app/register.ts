@@ -11,8 +11,7 @@ import type { PageServer, ServedPage } from "../server";
 import { PANEL_URI } from "./panel";
 import { Panel, loaderHtml } from "./render";
 
-// Registered before connect (the SDK refuses new capabilities after it) and disabled;
-// `enable` lists them only for hosts that render MCP Apps.
+// Registered disabled before connect: the SDK refuses new capabilities after it.
 export function registerPanel(
   mcp: McpServer,
   server: PageServer,

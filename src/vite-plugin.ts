@@ -1,6 +1,7 @@
 import path from "node:path";
 import { realpathSync } from "node:fs";
-import type { Plugin } from "vite";
+import type { Plugin, PluginOption } from "vite";
+import react from "@vitejs/plugin-react";
 import { compileN6kMdx } from "@n6k.io/build/pipeline";
 import { buildCss } from "./css";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
@@ -171,8 +172,15 @@ function pages(page: (key: string) => PageSource | undefined): Plugin {
   };
 }
 
+export const N6K_RESOLVE = { dedupe: ["react", "react-dom"] };
+
 export function n6kServePlugins(
   page: (key: string) => PageSource | undefined,
-): Plugin[] {
-  return [resolveFallback(), mdx(), pages(page)];
+): PluginOption[] {
+  return [
+    resolveFallback(),
+    mdx(),
+    pages(page),
+    react({ include: /\.(mdx|[jt]sx?)$/ }),
+  ];
 }

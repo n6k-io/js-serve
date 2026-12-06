@@ -67,6 +67,16 @@ test("source route requires the secret cookie", async () => {
   expect(await ok.text()).toBe("# P\n");
 });
 
+test("fonts are served under a page path", async () => {
+  const server = await serve({ resolve: () => {}, page: () => {} });
+  const font = "files/geist-latin-wght-normal.woff2";
+  for (const at of ["", "p/"]) {
+    const res = await fetch(`${server.url}${at}${font}`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("font/woff2");
+  }
+});
+
 test("favicon is served", async () => {
   const server = await serve({ resolve: () => {}, page: () => {} });
   const res = await fetch(`${server.url}favicon.ico`);

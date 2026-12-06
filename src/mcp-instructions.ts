@@ -1,7 +1,7 @@
 export const INSTRUCTIONS = `n6k-serve renders MDX pages with live data.
 
 Pages
-- set_page adds or replaces a page from an absolute .mdx path or inline mdx and returns ok, or the build error.
+- set_page adds or replaces a page from an absolute .mdx path or inline mdx and returns the build error, if any.
 - To view a page: show_page shows it in this app's side panel (listed only when the app supports it); start_server opens an HTTP port and returns the base URL, each page at <base>/<page>/.
 - Every @n6k.io/ui component and control is in scope without imports. Find them with search_components and read props with describe_component.
 

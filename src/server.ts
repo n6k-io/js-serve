@@ -1,7 +1,6 @@
 import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Plugin, type ViteDevServer } from "vite";
-import react from "@vitejs/plugin-react";
 import {
   bundleN6kDuckDB,
   crossOriginIsolation,
@@ -30,6 +29,7 @@ import {
   RELOAD_EVENT,
   cssId,
   entryId,
+  N6K_RESOLVE,
   n6kServePlugins,
   type PageSource,
 } from "./vite-plugin";
@@ -57,7 +57,6 @@ export type ServeOptions = {
 
 export type Address = { url: string; port: number };
 
-// Vite without a port: pages build, check and render server-side; `listen` opens the port once.
 export type PageServer = {
   vite: ViteDevServer;
   data: ServerData | undefined;
@@ -233,9 +232,8 @@ export async function createPageServer(
       bundleN6kDuckDB(),
       n6kWasmExtensions(),
       ...n6kServePlugins(site.page),
-      react({ include: /\.(mdx|[jt]sx?)$/ }),
     ],
-    resolve: { dedupe: ["react", "react-dom"] },
+    resolve: N6K_RESOLVE,
     optimizeDeps: {
       entries: [`${SRC_DIR}/root.tsx`, `${SRC_DIR}/mdx-components.tsx`],
       include: ["react", "react-dom/client", "react/jsx-dev-runtime", "shiki"],
@@ -255,6 +253,8 @@ export async function createPageServer(
     if (!bound || typeof bound === "string")
       throw new Error("vite: no TCP address after listen");
     port = bound.port;
+    // Modules transformed before listen predate the dep optimizer; their ?v= hashes would 504.
+    vite.environments.client.moduleGraph.invalidateAll();
     const url =
       vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
     return { url, port };

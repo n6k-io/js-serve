@@ -9,6 +9,7 @@ import { send, type Site } from "./server";
 export const SOURCE_PREFIX = "/_n6k/source/";
 export const FAVICON = '<link rel="icon" href="/favicon.ico" />';
 const FAVICON_FILE = path.join(SRC_DIR, "favicon.ico");
+const FONT_DIR = "/files/";
 
 export function sourceUrl(key: string): string {
   return SOURCE_PREFIX + encodeURIComponent(key);
@@ -31,9 +32,9 @@ export async function serveSource(
 }
 
 export function serveFont(res: ServerResponse, pathname: string): boolean {
-  const font = pathname.startsWith("/files/")
-    ? findFont(pathname.slice("/files/".length))
-    : undefined;
+  const at = pathname.lastIndexOf(FONT_DIR);
+  const font =
+    at === -1 ? undefined : findFont(pathname.slice(at + FONT_DIR.length));
   if (!font) return false;
   res.writeHead(200, {
     "Content-Type": "font/woff2",

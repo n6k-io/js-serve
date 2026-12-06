@@ -2,7 +2,7 @@ import path from "node:path";
 import os from "node:os";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
-import { spawnMcp } from "./mcp-spawn.test-util";
+import { spawnMcp } from "./mcp-harness";
 import { entryUrl } from "./vite-plugin";
 
 let cleanup: (() => void)[] = [];
@@ -62,7 +62,7 @@ test("mcp serves inline and path pages", async () => {
   ]);
 
   expect(await mcp.call("set_page", { page: "p", mdx: "# one" })).toEqual({
-    text: "ok",
+    text: "set p",
     isError: false,
   });
   const before = await mcp.call("list_pages");
@@ -75,6 +75,12 @@ test("mcp serves inline and path pages", async () => {
   expect(await mcp.call("start_server")).toEqual(base);
   const url = new URL("p/", base.text).href;
   expect(await status(url)).toBe(200);
+  const entryCode = await entry(url);
+  const deps = [
+    ...entryCode.matchAll(/"(\/node_modules\/\.vite\/deps\/[^"]+)"/g),
+  ].map((m) => m[1]!);
+  expect(deps.length).toBeGreaterThan(0);
+  for (const dep of deps) expect(await status(new URL(dep, url))).toBe(200);
   expect(await compiled(url)).toContain("one");
 
   await mcp.call("set_page", { page: "p", mdx: "# two" });
@@ -93,7 +99,7 @@ test("mcp serves inline and path pages", async () => {
   const file = path.join(tempDir(), "f.mdx");
   writeFileSync(file, "# from file");
   expect(await mcp.call("set_page", { page: "f", path: file })).toEqual({
-    text: "ok",
+    text: "set f",
     isError: false,
   });
 
