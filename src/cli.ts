@@ -31,14 +31,20 @@ function fail(message: string): never {
 
 const collect = (value: string, acc: string[]): string[] => [...acc, value];
 
-type ServerFlags = { port: string; host: string; origin: string[] };
+type ServerFlags = {
+  port: string;
+  host: string;
+  origin: string[];
+  ssr: boolean;
+};
 type DataFlags = { data: string[]; oidcLogin: boolean };
 
 function withServerFlags(cmd: Command): Command {
   return cmd
     .option("--port <port>", "port to listen on", "3000")
     .option("--host <host>", "host to bind", "127.0.0.1")
-    .option("--origin <origin>", "allowed origin (repeatable)", collect, []);
+    .option("--origin <origin>", "allowed origin (repeatable)", collect, [])
+    .option("--no-ssr", "serve pages without server rendering");
 }
 
 function withDataFlags(cmd: Command): Command {
@@ -58,7 +64,12 @@ function serveOptions(flags: ServerFlags): ServeOptions {
     fail(`--port ${flags.port}: not a port`);
   if (!hasWasmExtensions())
     fail("n6k duckdb wasm extensions missing from @n6k.io/db");
-  return { hostname: flags.host, port, origins: flags.origin };
+  return {
+    hostname: flags.host,
+    port,
+    origins: flags.origin,
+    ssr: flags.ssr,
+  };
 }
 
 const program = new Command("n6k-serve")

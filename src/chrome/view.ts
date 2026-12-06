@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { SearchContext } from "../request";
 
 export type View = "page" | "source";
 
@@ -9,7 +10,8 @@ function viewOf(search: string): View {
 }
 
 export function useView(): [View, (view: View) => void] {
-  const [view, setView] = useState(() => viewOf(location.search));
+  const search = useContext(SearchContext);
+  const [view, setView] = useState(() => viewOf(search ?? location.search));
   useEffect(() => {
     const sync = () => setView(viewOf(location.search));
     addEventListener("popstate", sync);

@@ -31,6 +31,8 @@ const ENTRY = "\0n6k-entry:";
 const CSS = "\0n6k-css:";
 const CSS_IMPORT = "virtual:n6k-css:";
 export const RELOAD_EVENT = "n6k:reload";
+// Marks the shell's inlined CSS, removed once the entry's own CSS import has applied.
+export const SSR_STYLE_ATTR = "data-n6k-ssr";
 
 export function entryId(key: string): string {
   return ENTRY + encodeURIComponent(key);
@@ -51,18 +53,25 @@ function keyOf(id: string, prefix: string): string {
 function entryModule(page: PageSource): string {
   const key = JSON.stringify(page.key);
   return `import { createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import Root from ${JSON.stringify(path.join(SRC_DIR, "root.tsx"))};
+import { newQueryClient } from ${JSON.stringify(path.join(SRC_DIR, "query-client.ts"))};
+import { CLIENT_DATA } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
 import Layout from ${JSON.stringify(page.layout)};
 import Page from ${JSON.stringify(page.file)};
 import ${JSON.stringify(`${CSS_IMPORT}${encodeURIComponent(page.key)}.css`)};
-createRoot(document.getElementById("root")).render(
-  createElement(
-    Root,
-    ${JSON.stringify(page.rootProps())},
-    createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page)),
-  ),
+document.querySelector(${JSON.stringify(`style[${SSR_STYLE_ATTR}]`)})?.remove();
+const tree = createElement(
+  Root,
+  { ...${JSON.stringify(page.rootProps())}, client: newQueryClient() },
+  createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page)),
 );
+const container = document.getElementById("root");
+const onRecoverableError = (error) => {
+  if (!String(error?.message).includes(CLIENT_DATA)) reportError(error);
+};
+if (container.hasChildNodes()) hydrateRoot(container, tree, { onRecoverableError });
+else createRoot(container).render(tree);
 import.meta.hot?.on(${JSON.stringify(RELOAD_EVENT)}, (key) => {
   if (key === ${key}) location.reload();
 });
