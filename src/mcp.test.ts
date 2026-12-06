@@ -2,78 +2,8 @@ import path from "node:path";
 import os from "node:os";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
+import { spawnMcp } from "./mcp-spawn.test-util";
 import { entryUrl } from "./vite-plugin";
-
-const CLI = path.join(import.meta.dir, "cli.ts");
-
-type Reply = {
-  id: number;
-  result?: {
-    content?: { text: string }[];
-    isError?: boolean;
-    tools?: { name: string }[];
-    instructions?: string;
-  };
-};
-
-function spawnMcp(args: string[] = []) {
-  const proc = Bun.spawn(["bun", CLI, "mcp", "--port", "0", ...args], {
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const lines: string[] = [];
-  const waiting = new Map<number, (reply: Reply) => void>();
-  let nextId = 1;
-
-  void (async () => {
-    const decoder = new TextDecoder();
-    let buf = "";
-    for await (const chunk of proc.stdout) {
-      buf += decoder.decode(chunk);
-      let nl: number;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        lines.push(line);
-        const msg = JSON.parse(line) as Reply;
-        waiting.get(msg.id)?.(msg);
-      }
-    }
-  })();
-
-  const send = (msg: object) => {
-    void proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
-    void proc.stdin.flush();
-  };
-
-  const request = (method: string, params: object): Promise<Reply> => {
-    const id = nextId++;
-    const reply = new Promise<Reply>((resolve) => waiting.set(id, resolve));
-    send({ id, method, params });
-    return reply;
-  };
-
-  const call = async (name: string, args: object = {}) => {
-    const reply = await request("tools/call", { name, arguments: args });
-    return {
-      text: reply.result?.content?.[0]?.text ?? "",
-      isError: reply.result?.isError === true,
-    };
-  };
-
-  const init = async () => {
-    const reply = await request("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "test", version: "0" },
-    });
-    send({ method: "notifications/initialized" });
-    return reply;
-  };
-
-  return { proc, lines, request, call, init };
-}
 
 let cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -128,12 +58,22 @@ test("mcp serves inline and path pages", async () => {
     "search_components",
     "set_data",
     "set_page",
+    "start_server",
   ]);
 
-  const set = await mcp.call("set_page", { page: "p", mdx: "# one" });
-  expect(set.isError).toBe(false);
-  const url = set.text;
-  expect(url).toMatch(/^http:\/\/.*\/p\/$/);
+  expect(await mcp.call("set_page", { page: "p", mdx: "# one" })).toEqual({
+    text: "ok",
+    isError: false,
+  });
+  const before = await mcp.call("list_pages");
+  expect(JSON.parse(before.text)).toEqual([
+    { page: "p", file: expect.stringMatching(/p\.mdx$/) },
+  ]);
+
+  const base = await mcp.call("start_server");
+  expect(base.text).toMatch(/^http:\/\/.*\/$/);
+  expect(await mcp.call("start_server")).toEqual(base);
+  const url = new URL("p/", base.text).href;
   expect(await status(url)).toBe(200);
   expect(await compiled(url)).toContain("one");
 
@@ -153,13 +93,16 @@ test("mcp serves inline and path pages", async () => {
   const file = path.join(tempDir(), "f.mdx");
   writeFileSync(file, "# from file");
   expect(await mcp.call("set_page", { page: "f", path: file })).toEqual({
-    text: url.replace(/p\/$/, "f/"),
+    text: "ok",
     isError: false,
   });
 
   const listed = await mcp.call("list_pages");
-  const pages = JSON.parse(listed.text) as { page: string }[];
+  const pages = JSON.parse(listed.text) as { page: string; url: string }[];
   expect(pages.map((p) => p.page).toSorted()).toEqual(["bad", "f", "p"]);
+  expect(pages.find((p) => p.page === "f")?.url).toBe(
+    new URL("f/", base.text).href,
+  );
 
   expect(await entry(url)).not.toContain("tok-secret");
   expect(
@@ -243,7 +186,8 @@ test("mcp documents components and renders controls", async () => {
     mdx: '::Slider[n]{label="N" min=1 max=10 default=5}\n\nValue {n}\n',
   });
   expect(leaf.isError).toBe(false);
-  expect(await compiled(leaf.text)).toContain("Controls");
+  const { text: base } = await mcp.call("start_server");
+  expect(await compiled(new URL("leaf/", base).href)).toContain("Controls");
 
   const container = await mcp.call("set_page", {
     page: "container",
@@ -273,7 +217,9 @@ test("mcp page lifecycle: re-added keys, fs access, nested errors", async () => 
   writeFileSync(b, "# from b");
   writeFileSync(path.join(dir, "secret.txt"), "do not serve");
 
-  const { text: url } = await mcp.call("set_page", { page: "p", path: a });
+  await mcp.call("set_page", { page: "p", path: a });
+  const started = await mcp.call("start_server");
+  const url = new URL("p/", started.text).href;
   expect(await compiled(url)).toContain("from a");
   expect(await mcp.call("remove_page", { page: "p" })).toEqual({
     text: "removed p",

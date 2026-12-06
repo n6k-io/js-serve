@@ -42,7 +42,7 @@ export function shell(page: PageSource & { title: string }): string {
 </html>`;
 }
 
-type Rendered = {
+export type Rendered = {
   markup: string;
   css: string;
   state?: string;
@@ -93,7 +93,7 @@ function serialize(state: unknown): string | undefined {
   }
 }
 
-async function renderPage(
+export async function renderPage(
   vite: ViteDevServer,
   page: PageSource,
   search: string,

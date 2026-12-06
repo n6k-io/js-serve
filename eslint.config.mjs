@@ -53,7 +53,7 @@ export default [
   },
   {
     // Rollup/Vite hooks receive their plugin context as `this`.
-    files: ["src/vite-plugin.ts"],
+    files: ["src/vite-plugin.ts", "src/mcp-app/render.ts"],
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {

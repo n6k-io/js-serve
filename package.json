@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.33.1-dev114.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/server": "^2.4.0",
     "@n6k.io/build": "^0.8.0",
     "@n6k.io/db": "^0.13.8",

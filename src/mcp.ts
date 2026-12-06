@@ -6,11 +6,18 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
 import { describeComponent, searchComponents } from "./component-docs";
 import { ALIAS, DataArgError, toWsUrl, type DataSource } from "./data-args";
+import { registerPanel } from "./mcp-app/register";
 import { INSTRUCTIONS } from "./mcp-instructions";
 import { PagesError, name } from "./pages";
 import { DEFAULT_LAYOUT } from "./paths";
 import { FAVICON, sourceUrl } from "./files-route";
-import { checkPage, type ServedPage, type Server, type Site } from "./server";
+import {
+  checkPage,
+  type Address,
+  type PageServer,
+  type ServedPage,
+  type Site,
+} from "./server";
 
 function listing(pages: string[]): string {
   const items = pages.map(
@@ -91,6 +98,8 @@ export class McpSite implements Site {
   }
 }
 
+const urlOf = (base: string, page: string) => new URL(`${page}/`, base).href;
+
 function text(value: unknown) {
   return {
     content: [
@@ -104,16 +113,18 @@ function text(value: unknown) {
 
 export function startMcp(
   site: McpSite,
-  server: Server,
+  server: PageServer,
   version: string,
   onClose: () => void,
 ): void {
   const inlineDir = mkdtempSync(path.join(os.tmpdir(), "n6k-serve-"));
-  const urlOf = (page: string) => new URL(`${page}/`, server.url).href;
+  let address: Address | undefined;
   const mcp = new McpServer(
     { name: "n6k-serve", version },
-    { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
+    { capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS },
   );
+  const { panel, enable } = registerPanel(mcp, server, site.page);
+  mcp.server.oninitialized = enable;
 
   mcp.registerTool(
     "search_components",
@@ -136,15 +147,37 @@ export function startMcp(
 
   mcp.registerTool(
     "list_pages",
-    { description: "List served pages with their URLs." },
-    () => text(site.list().map((p) => ({ ...p, url: urlOf(p.page) }))),
+    { description: "List pages, with their URLs once start_server has run." },
+    () =>
+      text(
+        site
+          .list()
+          .map((p) =>
+            address ? { ...p, url: urlOf(address.url, p.page) } : p,
+          ),
+      ),
+  );
+
+  mcp.registerTool(
+    "start_server",
+    {
+      description:
+        "Start the HTTP server and return its base URL; each page is served at <base>/<page>/.",
+    },
+    async () => {
+      if (!address) {
+        address = await server.listen();
+        console.error(`n6k-serve ${address.url}`);
+      }
+      return text(address.url);
+    },
   );
 
   mcp.registerTool(
     "set_page",
     {
       description:
-        "Serve a page from an absolute .mdx path or inline mdx content (exactly one), build it, and return its URL or the build error.",
+        "Add or replace a page from an absolute .mdx path or inline mdx content (exactly one) and build it. Returns ok or the build error.",
       inputSchema: z.object({
         page: z.string(),
         path: z.string().optional(),
@@ -167,8 +200,9 @@ export function startMcp(
         abs = path.join(inlineDir, `${page}.mdx`);
         await Bun.write(abs, mdx);
       }
+      panel.invalidate(page);
       await checkPage(server, site.set(page, abs));
-      return text(urlOf(page));
+      return text("ok");
     },
   );
 
@@ -227,6 +261,7 @@ export function startMcp(
     },
     ({ page }) => {
       site.remove(page);
+      panel.invalidate(page);
       return text(`removed ${page}`);
     },
   );

@@ -1,12 +1,6 @@
 import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import {
-  createLogger,
-  createServer,
-  type Logger,
-  type Plugin,
-  type ViteDevServer,
-} from "vite";
+import { createServer, type Plugin, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
 import {
   bundleN6kDuckDB,
@@ -31,6 +25,7 @@ import {
 import { SERVE_NODE_MODULES, SERVE_ROOT, SRC_DIR } from "./paths";
 import { shell, withServerRender } from "./ssr";
 import { serverData, type ServerData } from "./ssr-data";
+import { stderrLogger } from "./vite-log";
 import {
   RELOAD_EVENT,
   cssId,
@@ -60,12 +55,17 @@ export type ServeOptions = {
   ssr?: boolean;
 };
 
-export type Server = {
-  url: string;
-  port: number;
+export type Address = { url: string; port: number };
+
+// Vite without a port: pages build, check and render server-side; `listen` opens the port once.
+export type PageServer = {
   vite: ViteDevServer;
+  data: ServerData | undefined;
+  listen: () => Promise<Address>;
   stop: () => Promise<void>;
 };
+
+export type Server = PageServer & Address;
 
 export const TOKEN_PREFIX = "/_n6k/token/";
 export function send(
@@ -76,22 +76,6 @@ export function send(
 ): void {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers });
   res.end(body);
-}
-
-function logToStderr(msg: string): void {
-  console.error(msg);
-}
-
-// stdout carries the MCP stdio transport.
-function stderrLogger(): Logger {
-  const base = createLogger("info", { allowClearScreen: false });
-  return {
-    ...base,
-    info: logToStderr,
-    warn: logToStderr,
-    warnOnce: logToStderr,
-    error: logToStderr,
-  };
 }
 
 function redirectWithSecret(
@@ -229,10 +213,10 @@ function routes(
   };
 }
 
-export async function startServer(
+export async function createPageServer(
   site: Site,
   options: ServeOptions,
-): Promise<Server> {
+): Promise<PageServer> {
   let port = options.port;
   const data = (options.ssr ?? true) ? serverData(options.token) : undefined;
   const vite = await createServer({
@@ -264,17 +248,21 @@ export async function startServer(
       fs: { allow: [SERVE_ROOT, ...SERVE_NODE_MODULES] },
     },
   });
-  await vite.listen();
-  const address = vite.httpServer?.address();
-  if (!address || typeof address === "string")
-    throw new Error("vite: no TCP address after listen");
-  port = address.port;
-  const url =
-    vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
+  let address: Promise<Address> | undefined;
+  const open = async (): Promise<Address> => {
+    await vite.listen();
+    const bound = vite.httpServer?.address();
+    if (!bound || typeof bound === "string")
+      throw new Error("vite: no TCP address after listen");
+    port = bound.port;
+    const url =
+      vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
+    return { url, port };
+  };
   return {
-    url,
-    port,
     vite,
+    data,
+    listen: () => (address ??= open()),
     stop: async () => {
       data?.stop();
       await vite.close();
@@ -282,7 +270,15 @@ export async function startServer(
   };
 }
 
-function invalidate(server: Server, key: string): void {
+export async function startServer(
+  site: Site,
+  options: ServeOptions,
+): Promise<Server> {
+  const server = await createPageServer(site, options);
+  return { ...server, ...(await server.listen()) };
+}
+
+function invalidate(server: PageServer, key: string): void {
   const { moduleGraph } = server.vite.environments.client;
   for (const id of [entryId(key), cssId(key)]) {
     const mod = moduleGraph.getModuleById(id);
@@ -290,7 +286,7 @@ function invalidate(server: Server, key: string): void {
   }
 }
 
-export function reloadPage(server: Server, key: string): void {
+export function reloadPage(server: PageServer, key: string): void {
   invalidate(server, key);
   server.vite.environments.client.hot.send(RELOAD_EVENT, key);
 }
@@ -300,7 +296,7 @@ export function reloadPage(server: Server, key: string): void {
 // from the entry lets import analysis mark the page file as servable. The file
 // may have just been written, ahead of the watcher event that would invalidate it.
 export async function checkPage(
-  server: Server,
+  server: PageServer,
   page: ServedPage,
 ): Promise<void> {
   const client = server.vite.environments.client;

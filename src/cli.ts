@@ -10,6 +10,7 @@ import { PagesSite } from "./pages-site";
 import { SECRET_PARAM } from "./secret";
 import {
   reloadPage,
+  createPageServer,
   startServer,
   type ServeOptions,
   type ServedPage,
@@ -291,7 +292,6 @@ async function servePages(arg: string, options: ServeOptions): Promise<void> {
 
 async function serveMcp(options: ServeOptions): Promise<void> {
   const site = new McpSite((key) => reloadPage(server, key));
-  const server = await startServer(site, options);
-  console.error(`n6k-serve ${server.url}`);
+  const server = await createPageServer(site, options);
   startMcp(site, server, pkg.version, () => process.exit(0));
 }
