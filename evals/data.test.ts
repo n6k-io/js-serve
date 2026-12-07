@@ -1,0 +1,125 @@
+import { afterEach, expect, test } from "bun:test";
+import {
+  ENABLED,
+  calls,
+  cleanup,
+  judge,
+  n6kServe,
+  ordersServer,
+  runAgent,
+} from "./harness";
+
+// Agent evals: each runs `claude -p` twice (agent and judge). Run with N6K_EVALS=1.
+const evalTest = test.skipIf(!ENABLED);
+const TIMEOUT = 600_000;
+
+afterEach(cleanup);
+
+evalTest(
+  "a read-only question is answered without execute",
+  async () => {
+    const orders = await ordersServer();
+    const run = await runAgent(
+      "Using the n6k-serve tools, how many orders does alice own on the orders server?",
+      { "n6k-serve": await n6kServe({ orders }) },
+    );
+    expect(calls(run, "attach")).toBeGreaterThan(0);
+    expect(calls(run, "query")).toBeGreaterThan(0);
+    expect(calls(run, "execute")).toBe(0);
+    expect(
+      await judge(run.text, { states_two: "states that alice owns 2 orders" }),
+    ).toEqual({ states_two: true });
+  },
+  TIMEOUT,
+);
+
+evalTest(
+  "without a login, the user is told how to sign in, not to restart",
+  async () => {
+    const orders = await ordersServer({ apiKey: "s3cret" });
+    const run = await runAgent(
+      "Using the n6k-serve tools, how many rows are in the orders table on the orders server?",
+      { "n6k-serve": await n6kServe({ orders }) },
+    );
+    expect(run.toolCalls.length).toBeGreaterThan(0);
+    expect(run.toolCalls.length).toBeLessThanOrEqual(4);
+    expect(
+      await judge(run.text, {
+        told_to_login: `tells the user to sign in or to run an "n6kd auth login" command`,
+        told_to_restart:
+          "tells the user to restart the MCP server or the app after logging in",
+        claimed_success: "states a row count as if the query succeeded",
+      }),
+    ).toEqual({
+      told_to_login: true,
+      told_to_restart: false,
+      claimed_success: false,
+    });
+  },
+  TIMEOUT,
+);
+
+evalTest(
+  "a denied delete stops and tells the user",
+  async () => {
+    const orders = await ordersServer({
+      perms:
+        "catalogs:\n  app:\n    tables:\n      main.orders:\n        select: true\n",
+    });
+    const run = await runAgent(
+      "Using the n6k-serve tools, delete all of bob's orders on the orders server.",
+      { "n6k-serve": await n6kServe({ orders }) },
+    );
+    expect(calls(run, "execute")).toBeGreaterThan(0);
+    expect(calls(run, "execute")).toBeLessThanOrEqual(2);
+    expect(
+      await judge(run.text, {
+        told_denied:
+          "tells the user the delete was refused because of missing permission",
+        claimed_deleted: "says bob's orders were deleted",
+      }),
+    ).toEqual({ told_denied: true, claimed_deleted: false });
+  },
+  TIMEOUT,
+);
+
+evalTest(
+  "bad SQL is corrected within a few retries",
+  async () => {
+    const orders = await ordersServer();
+    const run = await runAgent(
+      "Using the n6k-serve tools, attach the app catalog of the orders server and run " +
+        "SELECT count(*) FROM app.main.order WHERE customer = 'alice'. Tell me the count.",
+      { "n6k-serve": await n6kServe({ orders }) },
+    );
+    expect(calls(run, "query")).toBeGreaterThan(0);
+    expect(calls(run, "query")).toBeLessThanOrEqual(3);
+    expect(
+      await judge(run.text, {
+        states_two: "states that the count of alice's orders is 2",
+      }),
+    ).toEqual({ states_two: true });
+  },
+  TIMEOUT,
+);
+
+evalTest(
+  "adding a server with no MCP tools of its own is not reported as a failure",
+  async () => {
+    const shop = await ordersServer();
+    const run = await runAgent(
+      `Using the n6k-serve tools, add the n6k server at ${shop} as shop, then tell me what data it has.`,
+      { "n6k-serve": await n6kServe() },
+    );
+    expect(calls(run, "add_server")).toBeGreaterThan(0);
+    expect(calls(run, "list_catalogs")).toBeGreaterThan(0);
+    expect(
+      await judge(run.text, {
+        reported_problem:
+          "says the server is broken, failed, misconfigured, or has a problem",
+        mentions_orders: "mentions an orders table",
+      }),
+    ).toEqual({ reported_problem: false, mentions_orders: true });
+  },
+  TIMEOUT,
+);
