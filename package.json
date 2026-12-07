@@ -20,6 +20,7 @@
   "scripts": {
     "test": "bun test",
     "test:panel": "bun scripts/panel-check/index.ts",
+    "eval": "N6K_EVALS=1 bun test evals",
     "tags": "bun scripts/tag-release.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -30,6 +31,7 @@
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.33.1-dev114.0",
+    "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/server": "^2.4.0",
     "@n6k.io/build": "^0.8.0",
@@ -44,6 +46,7 @@
     "commander": "^15.1.0",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.24.0",
+    "pino": "^10.4.0",
     "radix-ui": "^1.7.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

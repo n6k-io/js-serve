@@ -33,22 +33,25 @@ n6k-serve's data routes.
 A source without a token whose server publishes
 `/.well-known/oauth-protected-resource` needs a sign-in. Until every such
 source is signed in to, the page is replaced by a sign-in page with one button
-per issuer (OAuth authorization code with PKCE); after the login the browser
+per server (OAuth authorization code with PKCE); after the login the browser
 returns to the page. In the MCP panel the host is asked to open the login, and
 the page loads once it completes. Sources whose server publishes no metadata
 connect without a token.
 
 The issuer redirects to the shared page server at
 `http://127.0.0.1:54761/_n6k/callback`; register that exact redirect URI on
-the client the server names. The refresh token is saved in the OS credential
-store and reused on the next start.
+the client the server names. The refresh token is stored as the persistent
+DuckDB secret `n6kd auth login` writes (`n6k_refresh`, named
+`n6kd_login_<host_port>`, in `~/.duckdb/stored_secrets`), so a login made with
+either is used by both, and n6k_client refreshes the token itself. A login
+stored while n6k-serve runs is picked up on the next connect that needs it.
 
-**Sign out** in the page menu, or `n6k-serve logout`, signs out every running
-n6k-serve as well; their pages show the sign-in page again.
+**Sign out** in the page menu, `n6k-serve logout` or `n6kd auth logout` drops
+the stored login; pages that need it show the sign-in page again.
 
 ```sh
 n6k-serve logout                      # list saved sign-ins
-n6k-serve logout n6k://localhost:8080 # sign out of the sign-in that server uses
+n6k-serve logout n6k://localhost:8080 # sign out of that server
 n6k-serve logout --all                # sign out of all
 ```
 
