@@ -1,5 +1,8 @@
+import os from "node:os";
+import path from "node:path";
+import { mkdtempSync } from "node:fs";
 import { OidcLogins } from "./oidc";
-import { SavedLogins, type RefreshStore } from "./saved-logins";
+import { SavedLogins } from "./saved-logins";
 
 type Form = Record<string, string>;
 
@@ -47,25 +50,21 @@ export function fakeIdp(script: {
   return {
     ws: `ws://localhost:${server.port}/ws`,
     issuer: `http://localhost:${server.port}/realm`,
-    key: `http://localhost:${server.port}/realm n6k-cli`,
+    scope: `localhost:${server.port}`,
     requests,
   };
 }
 
 export const servers: { stop: (force?: boolean) => unknown }[] = [];
+export const dirs: string[] = [];
 
-export function harness(initial: Record<string, string> = {}) {
+export function harness() {
   let now = 1_000_000;
   const logs: string[] = [];
-  const saved = new Map(Object.entries(initial));
-  const store: RefreshStore = {
-    get: async (name) => saved.get(name) ?? null,
-    set: async (name, value) => {
-      saved.set(name, value);
-    },
-    delete: async (name) => saved.delete(name),
-  };
-  const logins = new OidcLogins(new SavedLogins(store), {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "n6k-secrets-"));
+  dirs.push(dir);
+  const saved = new SavedLogins(dir);
+  const logins = new OidcLogins(saved, {
     log: (line) => logs.push(line),
     now: () => now,
   });

@@ -1,4 +1,3 @@
-export const SIGN_IN_REQUIRED = "sign-in required";
 export const LOGIN_PREFIX = "/_n6k/login/";
 export const SIGN_IN_PREFIX = "/_n6k/sign-in/";
 export const STATUS_PREFIX = "/_n6k/status/";
@@ -11,7 +10,7 @@ export type PageStatus = {
   signedIn: boolean;
 };
 
-// One entry per issuer still to sign in to; `alias` is any source it covers.
+// One entry per server still to sign in to; `alias` is any source it covers.
 export type SignIn = { issuer: string; alias: string };
 
 export function loginPath(alias: string, page: string): string {

@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test";
-import { SignInRequired } from "./oidc";
 import { startServer, type ServedPage, type Server, type Site } from "./server";
 
 const servers: Server[] = [];
@@ -88,16 +87,19 @@ function gatedSite(): Site {
   };
 }
 
-test("a page that needs sign-in is replaced by one login per issuer", async () => {
+test("a page that needs sign-in is replaced by one login per server", async () => {
   const server = await startServer(gatedSite(), {
     hostname: "127.0.0.1",
     port: 0,
     origins: [],
     ssr: false,
-    token: (alias) =>
-      alias === "down"
+    signIn: (url) =>
+      url === "ws://down/ws"
         ? Promise.reject(new Error("unreachable"))
-        : Promise.reject(new SignInRequired("http://idp/realms/contoso")),
+        : Promise.resolve({
+            issuer: "http://idp/realms/contoso",
+            signedIn: false,
+          }),
   });
   servers.push(server);
 
@@ -122,7 +124,7 @@ test("an unreachable source does not hold the page back", async () => {
     port: 0,
     origins: [],
     ssr: false,
-    token: () => Promise.reject(new Error("unreachable")),
+    signIn: () => Promise.reject(new Error("unreachable")),
   });
   servers.push(server);
   const res = await fetch(server.url);
@@ -157,7 +159,7 @@ test("data routes refuse another site's page unless it sends the view key", asyn
     origins: ["*"],
     ssr: false,
     viewKey: "vk",
-    token: () => Promise.resolve(""),
+    signIn: () => Promise.resolve(undefined),
     logout: async () => {},
   });
   servers.push(server);
@@ -192,7 +194,7 @@ test("a navigation from another site still opens the page", async () => {
     port: 0,
     origins: [],
     ssr: false,
-    token: () => Promise.resolve(""),
+    signIn: () => Promise.resolve(undefined),
   });
   servers.push(server);
   const res = await fetch(server.url, {

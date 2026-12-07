@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { SignInRequired } from "./oidc";
+import type { LoginStatus } from "./oidc";
+import { scopeOf } from "./saved-logins";
 import { REFUSED } from "./isolation";
 import {
   LOGIN_PREFIX,
@@ -22,30 +23,40 @@ const HTML = { "Content-Type": "text/html; charset=utf-8" };
 const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
+// Undefined when the check fails or takes too long.
+async function checked(
+  options: ServeOptions,
+  ws: string,
+): Promise<LoginStatus | undefined> {
+  const pending = options.signIn?.(ws);
+  if (!pending) return undefined;
+  const timeout = new Promise<undefined>((resolve) =>
+    setTimeout(resolve, CHECK_TIMEOUT_MS, undefined),
+  );
+  try {
+    return await Promise.race([pending, timeout]);
+  } catch {
+    return undefined;
+  }
+}
+
 // A source that cannot be reached is left to fail on its own reads; only a
 // missing sign-in is reported.
 export async function signInsNeeded(
   options: ServeOptions,
   props: RootProps,
 ): Promise<SignIn[]> {
-  const byIssuer = new Map<string, string>();
+  const byServer = new Map<string, SignIn>();
   await Promise.all(
     Object.entries(props.data).map(async ([alias, ws]) => {
       if (props.tokens[alias]) return;
-      const pending = options.token?.(alias, ws);
-      if (!pending) return;
-      const timeout = new Promise<void>((resolve) =>
-        setTimeout(resolve, CHECK_TIMEOUT_MS),
-      );
-      try {
-        await Promise.race([pending, timeout]);
-      } catch (err) {
-        if (err instanceof SignInRequired && !byIssuer.has(err.issuer))
-          byIssuer.set(err.issuer, alias);
-      }
+      const status = await checked(options, ws);
+      const server = scopeOf(ws);
+      if (status && !status.signedIn && !byServer.has(server))
+        byServer.set(server, { issuer: status.issuer, alias });
     }),
   );
-  return [...byIssuer].map(([issuer, alias]) => ({ issuer, alias }));
+  return [...byServer.values()];
 }
 
 function page(title: string, body: string): string {
@@ -112,16 +123,16 @@ export async function serveStatus(
   if (!served) return send(res, 404, `no page ${key}`);
   const props = served.rootProps();
   const { failures, skipped } = await data.engineFor(key, props);
-  const tokens = await Promise.all(
+  const statuses = await Promise.all(
     Object.entries(props.data)
       .filter(([alias]) => !props.tokens[alias])
-      .map(([alias, ws]) => options.token?.(alias, ws)?.catch(() => "")),
+      .map(([, ws]) => checked(options, ws)),
   );
   const status: PageStatus = {
     failures: skipped
       ? Object.fromEntries(Object.keys(props.data).map((a) => [a, skipped]))
       : failures,
-    signedIn: tokens.some(Boolean),
+    signedIn: statuses.some((s) => s?.signedIn === true),
   };
   send(res, 200, JSON.stringify(status), {
     "Content-Type": "application/json",

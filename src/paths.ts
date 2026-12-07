@@ -56,6 +56,10 @@ export const mcpStateDir = (env: Env = process.env) =>
 export const mcpPagesDir = (env: Env = process.env) =>
   path.join(dataDir(env), "mcp", "pages");
 
+// DuckDB's default secret_directory, where `n6kd auth login` stores its logins; not XDG, so both share it.
+export const secretDir = (env: Env = process.env) =>
+  path.join(env.HOME ?? os.homedir(), ".duckdb", "stored_secrets");
+
 export const STATE_DIR = mcpStateDir();
 export const PAGES_DIR = mcpPagesDir();
 export const EXTENSION_DIR = path.join(cacheDir(), "duckdb");

@@ -5,6 +5,7 @@ import { mcpConfigFile } from "./paths";
 import { PageStore } from "./page-store";
 import { loadNative, type Native } from "./ssr-data";
 import { OidcLogins } from "./oidc";
+import { SavedLogins } from "./saved-logins";
 import { CONTROL_PREFIX, LOCK, readLock } from "./page-lock";
 import { readBody } from "./query-route";
 import { CALLBACK_PATH } from "./sign-in";
@@ -43,7 +44,8 @@ export async function runPageServer(
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
-  const logins = new OidcLogins();
+  const saved = new SavedLogins();
+  const logins = new OidcLogins(saved);
   let native: Promise<Native | string> | undefined;
   const session = new DataSession(
     options.config ?? mcpConfigFile(),
@@ -51,7 +53,13 @@ export async function runPageServer(
       (native ??= loadNative().catch(
         (err: unknown) => `native DuckDB unavailable: ${messageOf(err)}`,
       )),
-    (url) => logins.token(url),
+    {
+      stamp: () => saved.stamp(),
+      signInLink: async (url) =>
+        (await logins.status(url))
+          ? logins.start(url, redirectUri())
+          : undefined,
+    },
   );
   const site = new PageStore(
     (key) => reloadPage(server, key),
@@ -207,7 +215,7 @@ export async function runPageServer(
     viewKey,
     control,
     data: sessionData(session),
-    token: (_alias, url) => logins.token(url),
+    signIn: (url) => logins.status(url),
     login: async (alias, key, returnTo) => {
       const url = site.page(key)?.rootProps().data[alias];
       if (!url) throw new Error(`no source ${alias} on page ${key}`);

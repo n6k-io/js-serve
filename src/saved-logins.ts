@@ -1,114 +1,108 @@
-export type RefreshStore = {
-  get(name: string): Promise<string | null>;
-  set(name: string, value: string): Promise<void>;
-  delete(name: string): Promise<boolean>;
-};
+import { secretDir } from "./paths";
+import { loadNative, sql, type Native } from "./ssr-data";
 
-const SERVICE = "n6k-serve";
-const INDEX = "index";
+const unsafe = /[^A-Za-z0-9_]/g;
 
-export const keychain: RefreshStore = {
-  get: (name) => Bun.secrets.get({ service: SERVICE, name }),
-  set: (name, value) => Bun.secrets.set({ service: SERVICE, name, value }),
-  delete: (name) => Bun.secrets.delete({ service: SERVICE, name }),
-};
+// The scope `n6kd auth login` gives a server: its host[:port].
+export function scopeOf(url: string): string {
+  return new URL(url).host;
+}
 
-export type SavedLogin = {
-  issuer: string;
+// `n6kd auth login` names: n6kd_login_ for refresh-token logins, n6kd_ for API keys.
+export function loginNames(scope: string): string[] {
+  const safe = scope.replaceAll(unsafe, "_");
+  return [`n6kd_login_${safe}`, `n6kd_${safe}`];
+}
+
+const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
+
+export type RefreshLogin = {
+  scope: string;
+  refreshToken: string;
+  tokenEndpoint: string;
   clientId: string;
-  servers: string[];
 };
 
-// describe() splits at the last space: a clientId containing a space is misparsed.
-export function loginKey(issuer: string, clientId: string): string {
-  return `${issuer} ${clientId}`;
-}
+const LOGINS = String.raw`FROM duckdb_secrets(redact := false)
+  WHERE persistent AND type IN ('n6k', 'n6k_refresh') AND name LIKE 'n6kd\_%' ESCAPE '\'`;
 
-export function serverOf(wsUrl: string): string {
-  const url = new URL(wsUrl);
-  return `${url.protocol}//${url.host}`;
-}
-
-function describe(key: string, servers: string[]): SavedLogin {
-  const space = key.lastIndexOf(" ");
-  return {
-    issuer: key.slice(0, space),
-    clientId: key.slice(space + 1),
-    servers,
-  };
-}
-
-// Bun.secrets cannot enumerate, so the keys written are tracked in an index entry.
+// The persistent secrets `n6kd auth login` writes, read and written through DuckDB.
 export class SavedLogins {
-  constructor(private readonly store: RefreshStore = keychain) {}
+  constructor(
+    readonly dir: string = secretDir(),
+    private readonly native: () => Promise<Native> = loadNative,
+  ) {}
 
-  private async index(): Promise<Record<string, string[]>> {
-    const raw = await this.store.get(INDEX);
-    if (!raw) return {};
+  private async withDb<T>(
+    work: (
+      rows: (query: string) => Promise<Record<string, unknown>[]>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const n = await this.native();
+    const db = await n.create({
+      // Unredacted, so stamp() sees a replaced refresh token; this instance runs no page SQL.
+      duckdbConfig: {
+        secret_directory: this.dir,
+        allow_unredacted_secrets: "true",
+      },
+    });
     try {
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null) return {};
-      const out: Record<string, string[]> = {};
-      for (const [key, servers] of Object.entries(parsed)) {
-        if (Array.isArray(servers))
-          out[key] = servers.filter((s) => typeof s === "string");
-      }
-      return out;
-    } catch {
-      return {};
+      return await work(async (query) => {
+        const reader = await db.conn.runAndReadAll(query);
+        return reader.getRowObjectsJS();
+      });
+    } finally {
+      db.dispose();
     }
   }
 
-  private async writeIndex(index: Record<string, string[]>): Promise<void> {
-    await (Object.keys(index).length === 0
-      ? this.store.delete(INDEX)
-      : this.store.set(INDEX, JSON.stringify(index)));
+  names(): Promise<string[]> {
+    return this.withDb(async (rows) => {
+      const found = await rows(`SELECT name ${LOGINS} ORDER BY name`);
+      return found.map((r) => String(r.name));
+    });
   }
 
-  refreshToken(key: string): Promise<string | null> {
-    return this.store.get(key);
+  async has(scope: string): Promise<boolean> {
+    const names = new Set(await this.names());
+    return loginNames(scope).some((n) => names.has(n));
   }
 
-  setRefreshToken(key: string, refresh: string): Promise<void> {
-    return this.store.set(key, refresh);
+  // Changes whenever a login is stored, rotated or dropped.
+  stamp(): Promise<string> {
+    return this.withDb(async (rows) => {
+      const found = await rows(
+        `SELECT name, secret_string ${LOGINS} ORDER BY name`,
+      );
+      return Bun.hash(JSON.stringify(found)).toString(36);
+    });
   }
 
-  async addServer(key: string, server: string): Promise<void> {
-    const index = await this.index();
-    const servers = index[key] ?? [];
-    if (servers.includes(server)) return;
-    index[key] = [...servers, server];
-    await this.writeIndex(index);
-  }
-
-  async list(): Promise<SavedLogin[]> {
-    return Object.entries(await this.index()).map(([key, servers]) =>
-      describe(key, servers),
+  async save(login: RefreshLogin): Promise<string> {
+    const [name] = loginNames(login.scope);
+    await this.withDb((rows) =>
+      rows(
+        `CREATE OR REPLACE PERSISTENT SECRET ${ident(name!)} (TYPE n6k_refresh, REFRESH_TOKEN ${sql(login.refreshToken)}, TOKEN_ENDPOINT ${sql(login.tokenEndpoint)}, CLIENT_ID ${sql(login.clientId)}, SCOPE ${sql(login.scope)})`,
+      ),
     );
+    return name!;
   }
 
-  async remove(key: string): Promise<void> {
-    await this.store.delete(key);
-    const index = await this.index();
-    if (!Object.hasOwn(index, key)) return;
-    delete index[key];
-    await this.writeIndex(index);
+  private async drop(names: string[]): Promise<string[]> {
+    if (names.length === 0) return [];
+    await this.withDb(async (rows) => {
+      for (const name of names)
+        await rows(`DROP PERSISTENT SECRET ${ident(name)}`);
+    });
+    return names;
   }
 
-  async removeForServer(server: string): Promise<SavedLogin | undefined> {
-    const index = await this.index();
-    const key = Object.keys(index).find((k) => index[k]!.includes(server));
-    if (key === undefined) return undefined;
-    const removed = describe(key, index[key]!);
-    await this.remove(key);
-    return removed;
+  async remove(scope: string): Promise<string[]> {
+    const stored = new Set(await this.names());
+    return this.drop(loginNames(scope).filter((n) => stored.has(n)));
   }
 
-  async removeAll(): Promise<SavedLogin[]> {
-    const removed = await this.list();
-    for (const login of removed)
-      await this.store.delete(loginKey(login.issuer, login.clientId));
-    await this.store.delete(INDEX);
-    return removed;
+  async removeAll(): Promise<string[]> {
+    return this.drop(await this.names());
   }
 }

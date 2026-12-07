@@ -128,6 +128,55 @@ test.skipIf(!N6KD)(
   120_000,
 );
 
+test.skipIf(!N6KD)(
+  "a login stored while running is used without a restart",
+  async () => {
+    const port = PORT + 1;
+    const ws = `ws://127.0.0.1:${port}/ws`;
+    const locked = Bun.spawn(
+      [
+        N6KD!,
+        "-c",
+        "SELECT 1",
+        "--api-key",
+        "k3y",
+        "--addr",
+        `127.0.0.1:${port}`,
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    cleanup.push(() => locked.kill());
+    for (let i = 0; i < 100; i++) {
+      const up = await fetch(`http://127.0.0.1:${port}/`).then(
+        () => true,
+        () => false,
+      );
+      if (up) break;
+      await Bun.sleep(100);
+    }
+    const dir = home();
+    const mcp = started(dir);
+    await mcp.init();
+
+    const refused = await mcp.call("add_server", { name: "locked", url: ws });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(`no login for 127.0.0.1:${port}`);
+    expect(refused.text).toContain(`n6kd auth login 127.0.0.1:${port}`);
+
+    const login = Bun.spawn(
+      [N6KD!, "auth", "login", "--server", ws, "--api-key", "k3y"],
+      { env: { ...process.env, HOME: dir }, stdout: "ignore", stderr: "pipe" },
+    );
+    expect(await login.exited).toBe(0);
+
+    const added = await mcp.call("add_server", { name: "locked", url: ws });
+    expect(added.isError).toBe(false);
+    const catalogs = await mcp.call("list_catalogs", { server: "locked" });
+    expect(catalogs.text).toBe("memory");
+  },
+  120_000,
+);
+
 test("--config names the config file; a bad one is reported", async () => {
   const dir = home();
   const file = `${dir}/elsewhere.yaml`;

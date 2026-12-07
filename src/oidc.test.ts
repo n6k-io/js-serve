@@ -1,9 +1,19 @@
+import { rmSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
-import { OidcError, SignInRequired, protectedResourceUrl } from "./oidc";
-import { REDIRECT, fakeIdp, harness, jwt, servers, signIn } from "./oidc-kit";
+import { OidcError, protectedResourceUrl } from "./oidc";
+import {
+  REDIRECT,
+  dirs,
+  fakeIdp,
+  harness,
+  jwt,
+  servers,
+  signIn,
+} from "./oidc-kit";
 
 afterEach(() => {
   for (const s of servers.splice(0)) s.stop(true);
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
 test("protectedResourceUrl maps ws/wss to http/https on the same host", () => {
@@ -15,23 +25,19 @@ test("protectedResourceUrl maps ws/wss to http/https on the same host", () => {
   );
 });
 
-test("a server without protected-resource metadata needs no token", async () => {
+test("a server without protected-resource metadata offers no sign-in", async () => {
   const plain = Bun.serve({
     port: 0,
     fetch: () => new Response("", { status: 404 }),
   });
   servers.push(plain);
   const h = harness();
-  expect(await h.logins.token(`ws://localhost:${plain.port}/ws`)).toBe("");
+  expect(await h.logins.status(`ws://localhost:${plain.port}/ws`)).toBe(
+    undefined,
+  );
 });
 
-test("without a saved sign-in, a token needs sign-in", async () => {
-  const idp = fakeIdp({});
-  const h = harness();
-  await expect(h.logins.token(idp.ws)).rejects.toBeInstanceOf(SignInRequired);
-});
-
-test("sign-in sends PKCE and state, then saves the refresh token", async () => {
+test("sign-in sends PKCE and state, then stores an n6k_refresh secret", async () => {
   const idp = fakeIdp({
     codeReplies: [
       {
@@ -42,6 +48,10 @@ test("sign-in sends PKCE and state, then saves the refresh token", async () => {
     ],
   });
   const h = harness();
+  expect(await h.logins.status(idp.ws)).toEqual({
+    issuer: idp.issuer,
+    signedIn: false,
+  });
   const { url, user } = await signIn(h, idp);
 
   expect(url.origin + url.pathname).toBe(
@@ -71,10 +81,54 @@ test("sign-in sends PKCE and state, then saves the refresh token", async () => {
   );
 
   expect(user).toEqual({ user: "maya", returnTo: undefined });
-  expect(h.saved.get(idp.key)).toBe("r1");
-  expect(await h.logins.token(idp.ws)).toBe(
-    jwt({ preferred_username: "maya" }),
-  );
+  const name = `n6kd_login_localhost_${new URL(idp.ws).port}`;
+  expect(await h.saved.names()).toEqual([name]);
+  expect(await h.logins.status(idp.ws)).toEqual({
+    issuer: idp.issuer,
+    signedIn: true,
+  });
+  expect(h.logs).toEqual([
+    `signed in to ${idp.issuer} as maya; stored ${name} for ${idp.scope}`,
+  ]);
+});
+
+test("each server on an issuer needs its own sign-in", async () => {
+  const idp = fakeIdp({
+    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
+  });
+  const other = Bun.serve({
+    port: 0,
+    fetch: (req) =>
+      new URL(req.url).pathname === "/.well-known/oauth-protected-resource"
+        ? fetch(
+            `${idp.ws.replace("ws:", "http:").replace("/ws", "")}/.well-known/oauth-protected-resource`,
+          )
+        : new Response("not found", { status: 404 }),
+  });
+  servers.push(other);
+  const h = harness();
+  await signIn(h, idp);
+  expect(await h.logins.status(`ws://localhost:${other.port}/ws`)).toEqual({
+    issuer: idp.issuer,
+    signedIn: false,
+  });
+});
+
+test("a token reply without a refresh token stores nothing", async () => {
+  const idp = fakeIdp({ codeReplies: [{ access_token: "a1" }] });
+  const h = harness();
+  await expect(signIn(h, idp)).rejects.toThrow("returned no refresh token");
+  expect(await h.saved.names()).toEqual([]);
+});
+
+test("logout drops every stored login", async () => {
+  const idp = fakeIdp({
+    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
+  });
+  const h = harness();
+  await signIn(h, idp);
+  await h.logins.logout();
+  expect(await h.saved.names()).toEqual([]);
 });
 
 test("an unknown or reused state is refused", async () => {
@@ -114,103 +168,6 @@ test("an expired sign-in is refused", async () => {
   await expect(
     h.logins.complete(url.searchParams.get("state")!, "c"),
   ).rejects.toThrow("unknown or expired");
-});
-
-test("a saved refresh token is used and the rotated one saved", async () => {
-  const idp = fakeIdp({
-    refreshReplies: [
-      { access_token: "a1", refresh_token: "r2", expires_in: 300 },
-    ],
-  });
-  const h = harness();
-  h.saved.set(idp.key, "r1");
-  expect(await h.logins.token(idp.ws)).toBe("a1");
-  expect(h.saved.get(idp.key)).toBe("r2");
-  expect(h.logs).toEqual([
-    `using saved sign-in for ${idp.issuer} as unknown user`,
-  ]);
-});
-
-test("concurrent first reads use the saved refresh token once", async () => {
-  const idp = fakeIdp({
-    refreshReplies: [
-      { access_token: "a1", refresh_token: "r2", expires_in: 300 },
-    ],
-  });
-  const h = harness();
-  h.saved.set(idp.key, "r1");
-  const [x, y] = await Promise.all([
-    h.logins.token(idp.ws),
-    h.logins.token(idp.ws),
-  ]);
-  expect([x, y]).toEqual(["a1", "a1"]);
-  expect(idp.requests).toHaveLength(1);
-});
-
-test("a rejected saved refresh token is dropped and needs sign-in", async () => {
-  const idp = fakeIdp({ refreshReplies: [{ error: "invalid_grant" }] });
-  const h = harness();
-  h.saved.set(idp.key, "stale");
-  await expect(h.logins.token(idp.ws)).rejects.toBeInstanceOf(SignInRequired);
-  expect(h.saved.has(idp.key)).toBe(false);
-});
-
-test("refreshes near expiry and keeps the rotated refresh token", async () => {
-  const idp = fakeIdp({
-    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
-    refreshReplies: [
-      { access_token: "a2", refresh_token: "r2", expires_in: 300 },
-      { access_token: "a3", expires_in: 300 },
-    ],
-  });
-  const h = harness();
-  await signIn(h, idp);
-  h.advance(250_000);
-  const [x, y] = await Promise.all([
-    h.logins.token(idp.ws),
-    h.logins.token(idp.ws),
-  ]);
-  expect([x, y]).toEqual(["a2", "a2"]);
-  h.advance(250_000);
-  expect(await h.logins.token(idp.ws)).toBe("a3");
-  const refreshes = idp.requests.filter(
-    (r) => r.grant_type === "refresh_token",
-  );
-  expect(refreshes.map((r) => r.refresh_token)).toEqual(["r1", "r2"]);
-  expect(h.saved.get(idp.key)).toBe("r2");
-});
-
-test("a rejected refresh while running needs sign-in again", async () => {
-  const idp = fakeIdp({
-    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
-    refreshReplies: [{ error: "invalid_grant", error_description: "revoked" }],
-  });
-  const h = harness();
-  await signIn(h, idp);
-  h.advance(250_000);
-  await expect(h.logins.token(idp.ws)).rejects.toBeInstanceOf(SignInRequired);
-  expect(h.logs).toContain(
-    `sign-in for ${idp.issuer} expired: http://localhost:${new URL(idp.issuer).port}/token: invalid_grant (revoked)`,
-  );
-});
-
-test("servers on one issuer share a single sign-in", async () => {
-  const idp = fakeIdp({
-    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
-  });
-  const other = Bun.serve({
-    port: 0,
-    fetch: (req) =>
-      new URL(req.url).pathname === "/.well-known/oauth-protected-resource"
-        ? fetch(
-            `${idp.ws.replace("ws:", "http:").replace("/ws", "")}/.well-known/oauth-protected-resource`,
-          )
-        : new Response("not found", { status: 404 }),
-  });
-  servers.push(other);
-  const h = harness();
-  await signIn(h, idp);
-  expect(await h.logins.token(`ws://localhost:${other.port}/ws`)).toBe("a1");
 });
 
 test("an issuer without an authorization endpoint fails", async () => {

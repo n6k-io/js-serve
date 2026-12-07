@@ -9,6 +9,7 @@ import {
   serveSource,
 } from "./files-route";
 import { crossSite } from "./isolation";
+import type { LoginStatus } from "./oidc";
 import {
   CALLBACK_PATH,
   LOGOUT_PATH,
@@ -55,7 +56,10 @@ export type ServeOptions = {
   hostname: string;
   port: number;
   origins: string[];
-  token?: (alias: string, url: string) => Promise<string> | undefined;
+  // Undefined when the server at url offers no sign-in.
+  signIn?: (url: string) => Promise<LoginStatus | undefined>;
+  // Changes when the stored logins change.
+  stamp?: () => Promise<string>;
   // Lets the MCP panel, on its host's origin, read the data routes.
   viewKey?: string;
   ssr?: boolean;
@@ -150,7 +154,7 @@ export async function startServer(
   site: Site,
   options: ServeOptions,
 ): Promise<Server> {
-  const data = options.data ?? serverData(options.token);
+  const data = options.data ?? serverData(options.stamp);
   const vite = await createServer({
     root: SERVE_ROOT,
     cacheDir: process.env.N6K_VITE_CACHE_DIR,

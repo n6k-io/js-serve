@@ -5,6 +5,7 @@ import {
   DataError,
   RESERVED,
   type Created,
+  type LoginHooks,
 } from "./data-connections";
 import { describeFunctions, describeTables } from "./data-describe";
 import {
@@ -40,9 +41,11 @@ export class DataSession {
   constructor(
     readonly file: string,
     private readonly native: () => Promise<Native | string>,
-    token?: (wsUrl: string) => Promise<string> | undefined,
+    logins?: LoginHooks,
   ) {
-    this.conns = new DataConnections(native, token);
+    this.conns = new DataConnections(native, logins, () =>
+      this.attached.clear(),
+    );
   }
 
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -135,23 +138,25 @@ export class DataSession {
       }
       const aliases = Object.keys(config.aliases);
       if (aliases.length === 0) return { engine: undefined, failures };
+      const n = await this.native();
+      if (typeof n === "string")
+        return { engine: undefined, failures, skipped: n };
+      // A second pass re-attaches what a reopen during the first one dropped.
+      for (let pass = 0; pass < 2; pass++)
+        for (const alias of aliases) {
+          if (this.attached.has(alias) || Object.hasOwn(failures, alias))
+            continue;
+          try {
+            await this.attachAlias(alias);
+          } catch (err) {
+            failures[alias] = messageOf(err);
+          }
+        }
       let created: Created;
       try {
         created = await this.conns.db();
       } catch (err) {
         return { engine: undefined, failures, skipped: messageOf(err) };
-      }
-      const n = await this.native();
-      if (typeof n === "string")
-        return { engine: undefined, failures, skipped: n };
-      for (const alias of aliases) {
-        try {
-          await (this.attached.has(alias)
-            ? this.conns.setSecret(this.server(config.aliases[alias]!.server))
-            : this.attachAlias(alias));
-        } catch (err) {
-          failures[alias] = messageOf(err);
-        }
       }
       const engine: Engine = serverN6k(n.toWasmShape(created.conn), aliases);
       return { engine, failures };

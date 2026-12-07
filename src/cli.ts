@@ -19,6 +19,7 @@ import { startMcp } from "./mcp";
 import { runPageServer } from "./page-server";
 import { PageServerClient } from "./page-server-client";
 import { OidcLogins } from "./oidc";
+import { SavedLogins } from "./saved-logins";
 import { LogoutError, logout } from "./logout";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "./paths";
 import type { RootProps } from "./vite-plugin";
@@ -182,7 +183,8 @@ async function servePage(
   if (!mdxPath.endsWith(".mdx")) fail(`${arg}: not an .mdx file`);
   if (!existsSync(mdxPath)) fail(`${arg}: no such file`);
   const dataFlags = flags.data;
-  const logins = new OidcLogins();
+  const saved = new SavedLogins();
+  const logins = new OidcLogins(saved);
   let pageServer: PageServerClient | undefined;
 
   const attachUrls = () => {
@@ -230,7 +232,8 @@ async function servePage(
   };
   const server = await startServer(site, {
     ...options,
-    token: (_alias, url) => logins.token(url),
+    signIn: (url) => logins.status(url),
+    stamp: () => saved.stamp(),
     logout: () => logins.logout(),
     login: async (alias, _page, returnTo) => {
       const source = data[alias];
