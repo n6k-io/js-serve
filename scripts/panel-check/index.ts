@@ -4,7 +4,12 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
-import { spawnMcp, stopPageServer, tempHome } from "../../src/mcp-harness";
+import {
+  logFile,
+  spawnMcp,
+  stopPageServer,
+  tempHome,
+} from "../../src/mcp-harness";
 
 const CHROME =
   process.env.CHROME ??
@@ -245,7 +250,7 @@ try {
 } catch (err) {
   check(false, String(err));
 } finally {
-  const log = await Bun.file(path.join(home, ".n6k-ui", "server.log")).text();
+  const log = await Bun.file(logFile(home)).text();
   check(!log.includes("reloading"), "Vite never told open pages to reload");
   if (failed) console.log(`page server log:\n${log}`);
   chrome?.kill();

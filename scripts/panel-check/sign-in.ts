@@ -7,7 +7,12 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
-import { pageServerPid, spawnMcp, stopPageServer } from "../../src/mcp-harness";
+import {
+  logFile,
+  pageServerPid,
+  spawnMcp,
+  stopPageServer,
+} from "../../src/mcp-harness";
 
 const CHROME =
   process.env.CHROME ??
@@ -298,7 +303,7 @@ try {
   check(false, String(err));
 } finally {
   if (failed) {
-    const log = await Bun.file(path.join(home, ".n6k-ui", "server.log"))
+    const log = await Bun.file(logFile(home))
       .text()
       .catch(() => "");
     console.log(`page server log:\n${log}`);

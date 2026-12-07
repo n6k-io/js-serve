@@ -23,20 +23,28 @@ n6k-serve page page.mdx --port 3000                    # default 3000
 A token in `--data` is removed from the URL and sent as the connection token.
 Frontmatter `attach:` URLs may not carry one.
 
-```sh
-n6k-serve page page.mdx --data nyc=n6k://localhost:8080 --oidc-login
-```
+Queries run in n6k-serve, on one DuckDB per page; the browser gets results, never
+a data source's token. That DuckDB can read no local or HTTP/S3 files, load no
+extensions and change no settings. Pages of another site cannot read
+n6k-serve's data routes.
 
-`--oidc-login` signs in to every source without a token, using the server's
-`/.well-known/oauth-protected-resource` and the OAuth device flow (as
-`n6kd auth login`). The refresh token stays in n6k-serve; the page fetches a
-fresh access token on each connect. A source whose server does not offer
-sign-in is an error. The sign-in is saved in the OS credential store and reused
-on the next start.
+### Sign-in
 
-With `--oidc-login`, n6k-serve prints a URL with a per-launch `?secret=`. Open
-that URL: it sets a cookie, and the page and the token route refuse requests
-without it. After a restart, open the newly printed URL.
+A source without a token whose server publishes
+`/.well-known/oauth-protected-resource` needs a sign-in. Until every such
+source is signed in to, the page is replaced by a sign-in page with one button
+per issuer (OAuth authorization code with PKCE); after the login the browser
+returns to the page. In the MCP panel the host is asked to open the login, and
+the page loads once it completes. Sources whose server publishes no metadata
+connect without a token.
+
+The issuer redirects to the shared page server at
+`http://127.0.0.1:54761/_n6k/callback`; register that exact redirect URI on
+the client the server names. The refresh token is saved in the OS credential
+store and reused on the next start.
+
+**Sign out** in the page menu, or `n6k-serve logout`, signs out every running
+n6k-serve as well; their pages show the sign-in page again.
 
 ```sh
 n6k-serve logout                      # list saved sign-ins
@@ -78,9 +86,9 @@ claude mcp add n6k-serve -- bunx @n6k.io/serve mcp --port 4000
 ```
 
 Every `mcp` process, from any host or chat, uses one shared page server. The
-first one starts it and records its port in `~/.n6k-ui/server.lock`; the
+first one starts it and records its port in `${XDG_STATE_HOME:-~/.local/state}/n6k/mcp/server.lock`; the
 others find it there. It shuts down 30 s after the last `mcp` process exits.
-Pages are stored in `~/.n6k/pages/<page>.mdx` and persist across restarts;
+Pages are stored in `${XDG_DATA_HOME:-~/.local/share}/n6k/mcp/pages/<page>.mdx` and persist across restarts;
 each page's data sources come from its `attach:` frontmatter (`set_page`'s
 `attach` argument writes it). Pages are served at `/<page>/` with CORS `*`.
 In hosts that support MCP Apps, `set_page` and `show_page` show the page in
