@@ -20,8 +20,13 @@ export function registerMcp(program: Command, ctx: Context): void {
     .description(
       "MCP server over stdio; pages are served by one shared page server",
     )
-    .action(async (flags: ServerFlags) => {
-      await serveMcp(pageServerOptions(flags), ctx);
+    .option("--app", "show pages in the host's side panel (MCP Apps)")
+    .option(
+      "--no-app",
+      "no side panel; default: show it when the host supports MCP Apps",
+    )
+    .action(async (flags: ServerFlags & { app?: boolean }) => {
+      await serveMcp(pageServerOptions(flags), flags.app, ctx);
     });
 
   const server = mcp.command("server").description("the shared page server");
@@ -54,9 +59,13 @@ export function registerMcp(program: Command, ctx: Context): void {
     });
 }
 
-async function serveMcp(options: ServeOptions, ctx: Context): Promise<void> {
+async function serveMcp(
+  options: ServeOptions,
+  app: boolean | undefined,
+  ctx: Context,
+): Promise<void> {
   const log = openLog(MCP_LOG, "mcp");
-  log.info({ options }, "started");
+  log.info({ options, app }, "started");
   const pages = new PageServerClient(options, log);
   try {
     await pages.connect();
@@ -72,5 +81,6 @@ async function serveMcp(options: ServeOptions, ctx: Context): Promise<void> {
       ctx.exit(0);
     },
     log,
+    app,
   );
 }

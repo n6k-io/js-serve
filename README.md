@@ -95,6 +95,8 @@ Pages are stored in `${XDG_DATA_HOME:-~/.local/share}/n6k/mcp/pages/<page>.mdx` 
 each page's data sources come from its `attach:` frontmatter (`set_page`'s
 `attach` argument writes it). Pages are served at `/<page>/` with CORS `*`.
 In hosts that support MCP Apps, `set_page` and `show_page` show the page in
-the side panel. `--port` (default `54761`; `0` for random), `--host` and `--no-ssr` apply
+the side panel. `--no-app` leaves out the panel (no `ui://` resource, no
+`show_page`; `set_page` returns the URL); `--app` keeps it whatever the host
+reports. Without either, the host's `initialize` capabilities decide. `--port` (default `54761`; `0` for random), `--host` and `--no-ssr` apply
 only when the process starts the page server. An `mcp` process exits when
 stdin closes.

@@ -28,15 +28,10 @@ function home(): string {
   return dir;
 }
 
-function started(dir = home()): Mcp {
-  const mcp = spawnMcp(dir);
+function started(dir = home(), args: string[] = []): Mcp {
+  const mcp = spawnMcp(dir, args);
   cleanup.push(() => mcp.proc.kill());
   return mcp;
-}
-
-async function names(mcp: Mcp): Promise<string[]> {
-  const reply = await mcp.request("tools/list", {});
-  return reply.result?.tools?.map((t) => t.name) ?? [];
 }
 
 async function structured(mcp: Mcp, name: string, args: object) {
@@ -52,27 +47,48 @@ async function panelHtml(mcp: Mcp) {
   return html;
 }
 
-test("panel tool and resource are listed from the start for every host", async () => {
-  for (const capabilities of [{}, MCP_APPS]) {
-    const mcp = started();
+async function listing(mcp: Mcp) {
+  const tools = await mcp.request("tools/list", {});
+  const resources = await mcp.request("resources/list", {});
+  const setPage = tools.result?.tools?.find((t) => t.name === "set_page");
+  return {
+    names: tools.result?.tools?.map((t) => t.name) ?? [],
+    uris: resources.result?.resources?.map((r) => r.uri) ?? [],
+    setPage,
+  };
+}
+
+const listChanged = (mcp: Mcp) =>
+  mcp.lines.some((line) => line.includes("list_changed"));
+
+for (const [args, capabilities, on] of [
+  [[], MCP_APPS, true],
+  [[], {}, false],
+  [["--app"], {}, true],
+  [["--no-app"], MCP_APPS, false],
+] as const) {
+  test(`panel is ${on ? "listed" : "absent"} with [${args.join(" ")}] and ${capabilities === MCP_APPS ? "MCP Apps" : "no"} client support`, async () => {
+    const mcp = started(home(), [...args]);
     await mcp.init(capabilities);
-    expect(await names(mcp)).toContain("show_page");
-    const listed = await mcp.request("resources/list", {});
-    expect(listed.result?.resources?.map((r) => r.uri)).toEqual([
-      "ui://n6k-serve/page",
-    ]);
-    const reply = await mcp.request("tools/list", {});
-    const setPage = reply.result?.tools?.find((t) => t.name === "set_page");
-    expect(setPage?._meta).toMatchObject({
-      ui: { resourceUri: "ui://n6k-serve/page" },
-    });
-    expect(
-      mcp.lines.some((line) =>
-        line.includes("notifications/tools/list_changed"),
-      ),
-    ).toBe(false);
-  }
-}, 60_000);
+    const { names, uris, setPage } = await listing(mcp);
+    if (on) {
+      expect(names).toContain("show_page");
+      expect(uris).toEqual(["ui://n6k-serve/page"]);
+      expect(setPage?._meta).toMatchObject({
+        ui: { resourceUri: "ui://n6k-serve/page" },
+      });
+      expect(setPage?.description).toContain("side panel");
+    } else {
+      expect(names).not.toContain("show_page");
+      expect(uris).toEqual([]);
+      expect(setPage?._meta).toBeUndefined();
+      expect(setPage?.description).not.toContain("side panel");
+      const set = await mcp.call("set_page", { page: "p", mdx: "# p\n" });
+      expect(set.text).toMatch(/^http:\/\/.*\/p\/$/);
+    }
+    expect(listChanged(mcp)).toBe(false);
+  }, 60_000);
+}
 
 test("set_page returns the URL as text only without a panel", async () => {
   const plain = started();

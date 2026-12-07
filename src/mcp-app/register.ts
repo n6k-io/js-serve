@@ -64,8 +64,8 @@ export function hasPanel(mcp: McpServer): boolean {
   return ui?.mimeTypes?.includes(RESOURCE_MIME_TYPE) ?? false;
 }
 
-export function registerPanel(mcp: McpServer, pages: PageServerClient): void {
-  registerAppTool(
+export function registerPanel(mcp: McpServer, pages: PageServerClient) {
+  const tool = registerAppTool(
     mcp,
     "show_page",
     {
@@ -85,7 +85,7 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient): void {
       );
     },
   );
-  registerAppResource(
+  const resource = registerAppResource(
     mcp,
     "n6k page",
     PANEL_URI,
@@ -106,4 +106,5 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient): void {
       ],
     }),
   );
+  return { tool, resource };
 }

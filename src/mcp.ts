@@ -9,8 +9,10 @@ import { registerData } from "./mcp-data";
 import { logTraffic } from "./mcp-log";
 import type { PageServerClient } from "./page-server-client";
 
-const SET_PAGE =
-  "Add or replace a page from mdx content and build it. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts. Returns the build error, if any. Where the host has a side panel, the page shows there: give the user its URL only if they ask for a link or to publish it. Otherwise the result is the page's URL.";
+const SET_PAGE_BASE =
+  "Add or replace a page from mdx content and build it. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
+const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.`;
+const SET_PAGE_URL = `${SET_PAGE_BASE} Returns the build error, if any, or the page's URL.`;
 
 function text(value: unknown) {
   return {
@@ -28,6 +30,7 @@ export function startMcp(
   version: string,
   onClose: () => void,
   log: Logger,
+  app: boolean | undefined,
 ): void {
   const mcp = new McpServer(
     { name: "n6k-serve", version },
@@ -62,16 +65,17 @@ export function startMcp(
     async () => text(await pages.listPages()),
   );
 
-  mcp.registerTool(
+  const panel = () => app ?? hasPanel(mcp);
+  const setPage = mcp.registerTool(
     "set_page",
     {
-      description: SET_PAGE,
+      description: SET_PAGE_PANEL,
       inputSchema: z.object({ page: z.string(), mdx: z.string() }),
       _meta: PANEL_META,
     },
     async ({ page, mdx }) => {
       const url = await pages.setPage(page, mdx);
-      return hasPanel(mcp)
+      return panel()
         ? shown(
             await pages.baseUrl(),
             await pages.viewKey(),
@@ -81,7 +85,17 @@ export function startMcp(
         : text(url);
     },
   );
-  registerPanel(mcp, pages);
+  const panelParts = registerPanel(mcp, pages);
+  // Assigned rather than update()d: update() sends list_changed, and the client has listed nothing yet.
+  const settlePanel = () => {
+    if (panel()) return;
+    panelParts.tool.enabled = false;
+    panelParts.resource.enabled = false;
+    setPage.description = SET_PAGE_URL;
+    setPage._meta = undefined;
+  };
+  if (app === undefined) mcp.server.oninitialized = settlePanel;
+  else settlePanel();
 
   mcp.registerTool(
     "sign_in",

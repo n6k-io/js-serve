@@ -92,7 +92,6 @@ test("mcp adds, stores and removes pages", async () => {
     "remove_server",
     "search_components",
     "set_page",
-    "show_page",
     "sign_in",
   ]);
 
