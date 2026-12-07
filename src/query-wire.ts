@@ -3,6 +3,7 @@ import type { ConnectionLike } from "@n6k.io/ui/lib/duckdb/types";
 export const QUERY_PREFIX = "/_n6k/query/";
 
 export const TAG = "$n6k";
+export const VIEW_KEY_HEADER = "x-n6k-view-key";
 
 export type QueryReply = {
   fields: { name: string; type: { typeId: number; scale?: number } }[];
@@ -23,10 +24,13 @@ export function decodeValue(_key: string, value: unknown): unknown {
   return value;
 }
 
-export function httpConnection(url: string): ConnectionLike {
+export function httpConnection(
+  url: string,
+  headers: Record<string, string> = {},
+): ConnectionLike {
   return {
     async query(sql) {
-      const res = await fetch(url, { method: "POST", body: sql });
+      const res = await fetch(url, { method: "POST", body: sql, headers });
       const text = await res.text();
       if (!res.ok) throw new Error(text);
       const reply: QueryReply = JSON.parse(text, decodeValue);

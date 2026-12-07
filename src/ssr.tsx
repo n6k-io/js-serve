@@ -113,7 +113,8 @@ export async function renderPage(
   const abort = new AbortController();
   const stream = await renderToReadableStream(
     <RootView
-      {...page.rootProps()}
+      page={page.key}
+      aliases={Object.keys(page.rootProps().data)}
       client={client}
       server={engine ?? { connect: pending }}
       search={search}
@@ -166,6 +167,7 @@ export async function withServerRender(
   let rendered: Rendered | undefined;
   try {
     const { engine, failures, skipped } = await data.engineFor(
+      page.key,
       page.rootProps(),
     );
     Object.assign(summary, { failures, skipped });

@@ -15,7 +15,8 @@ export type Lookup = {
 };
 
 export type ServerData = {
-  engineFor: (props: RootProps) => Promise<Lookup>;
+  engineFor: (page: string, props: RootProps) => Promise<Lookup>;
+  forget: (page: string) => void;
   stop: () => void;
 };
 
@@ -30,9 +31,15 @@ type Native = {
 type Opened = Engine & {
   dispose: () => void;
   failures: Record<string, string>;
+  setSecrets: (secrets: Secrets) => Promise<Record<string, string>>;
 };
 
 type Spec = { path: string; options: Record<string, string> };
+
+// Signed-in tokens by n6k server scope, with the aliases that read through each.
+// They live in `TYPE n6k` secrets, not on the ATTACH, so a refreshed token
+// replaces the secret instead of the database; redials pick it up.
+type Secrets = Record<string, { token: string; aliases: string[] }>;
 
 export const DATA_TIMEOUT_MS = 10_000;
 const REPO =
@@ -40,10 +47,25 @@ const REPO =
   "https://storage.googleapis.com/n6k-duckdb-release";
 const EXTENSION_DIR = path.join(os.homedir(), ".cache", "n6k-serve", "duckdb");
 
+// Pages send any SQL here. No local files, HTTP/S3/GCS/R2/Hugging Face, extension
+// loads or setting changes; n6k connections, their redials and TEMP secrets still
+// work. The filesystem names are those the built-in httpfs registers.
+const LOCKDOWN = [
+  "SET disabled_filesystems = 'LocalFileSystem,HTTPFileSystem,S3FileSystem,HuggingFaceFileSystem'",
+  "SET autoinstall_known_extensions = false",
+  "SET autoload_known_extensions = false",
+  "SET lock_configuration = true",
+];
+
 const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
 const sql = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+function secretSql(scope: string, token: string): string {
+  const name = `n6k_${Bun.hash(scope).toString(36)}`;
+  return `CREATE OR REPLACE SECRET ${name} (TYPE n6k, TOKEN ${sql(token)}, SCOPE ${sql(scope)})`;
+}
 
 function attachSql(alias: string, { path: url, options }: Spec): string {
   const opts = Object.entries(options).map(([k, v]) => `${k} ${sql(v)}`);
@@ -100,7 +122,8 @@ async function loadNative(): Promise<Native> {
 
 export function serverData(token?: TokenFn): ServerData {
   let native: Promise<Native | string> | undefined;
-  let current: { key: string; opened: Promise<Opened> } | undefined;
+  // One database per page, kept until the page's sources change or it is removed.
+  const pages = new Map<string, { key: string; opened: Promise<Opened> }>();
   const logged = new Set<string>();
   const logOnce = (message: string) => {
     if (logged.has(message)) return;
@@ -119,84 +142,137 @@ export function serverData(token?: TokenFn): ServerData {
   async function databases(
     props: RootProps,
     failures: Record<string, string>,
-  ): Promise<Record<string, Spec>> {
-    const out: Record<string, Spec> = {};
+  ): Promise<{ specs: Record<string, Spec>; secrets: Secrets }> {
+    const specs: Record<string, Spec> = {};
+    const secrets: Secrets = {};
     for (const [alias, ws] of Object.entries(props.data)) {
       try {
         const url = n6kUrl(ws);
         if (!url) throw new Error(`${ws} has no n6k:// form`);
-        const secret = props.oidc?.includes(alias)
-          ? await within(
-              token?.(alias, ws) ?? Promise.reject(new Error("no token source")),
-              "token",
-            )
-          : props.tokens[alias];
         const options: Record<string, string> = {
           CATALOG: props.catalogs?.[alias] ?? alias,
         };
-        if (secret) options.TOKEN = secret;
-        out[alias] = { path: url, options };
+        const pending = props.tokens[alias] ? undefined : token?.(alias, ws);
+        if (pending) {
+          const signedIn = await within(pending, "token");
+          if (signedIn) {
+            const scope = url.split("?", 1)[0]!;
+            secrets[scope] ??= { token: signedIn, aliases: [] };
+            secrets[scope].aliases.push(alias);
+          }
+        } else if (props.tokens[alias]) {
+          options.TOKEN = props.tokens[alias];
+        }
+        specs[alias] = { path: url, options };
       } catch (err) {
         failures[alias] = messageOf(err);
       }
     }
-    return out;
+    return { specs, secrets };
   }
 
-  async function open(n: Native, specs: Record<string, Spec>): Promise<Opened> {
+  async function open(
+    n: Native,
+    specs: Record<string, Spec>,
+    secrets: Secrets,
+  ): Promise<Opened> {
     const created = await within(n.create({}), "duckdb");
-    const failures: Record<string, string> = {};
+    const applied = new Map<string, string>();
+    const setSecrets = async (next: Secrets) => {
+      const failed: Record<string, string> = {};
+      for (const [scope, { token: value, aliases }] of Object.entries(next)) {
+        if (applied.get(scope) === value) continue;
+        try {
+          await within(created.conn.run(secretSql(scope, value)), "secret");
+          applied.set(scope, value);
+        } catch (err) {
+          for (const alias of aliases) failed[alias] = messageOf(err);
+        }
+      }
+      return failed;
+    };
+    const failures = await setSecrets(secrets);
     await Promise.all(
-      Object.entries(specs).map(([alias, spec]) =>
-        within(created.conn.run(attachSql(alias, spec)), "attach").catch(
-          (err: unknown) => void (failures[alias] = messageOf(err)),
+      Object.entries(specs)
+        .filter(([alias]) => !Object.hasOwn(failures, alias))
+        .map(([alias, spec]) =>
+          within(created.conn.run(attachSql(alias, spec)), "attach").catch(
+            (err: unknown) => void (failures[alias] = messageOf(err)),
+          ),
         ),
-      ),
     );
+    // After the attaches: a first ATTACH needs the local filesystem.
+    for (const statement of LOCKDOWN) await created.conn.run(statement);
     const { connect, metadataFns } = serverN6k(
       n.toWasmShape(created.conn),
       Object.keys(specs),
     );
-    return { connect, metadataFns, failures, dispose: created.dispose };
+    return {
+      connect,
+      metadataFns,
+      failures,
+      dispose: created.dispose,
+      setSecrets,
+    };
   }
 
-  function openFor(n: Native, specs: Record<string, Spec>): Promise<Opened> {
+  // In-flight renders may still hold the connection. The delay does not bound them:
+  // renderPage's module loading is unbounded, so a slower render reads from a disposed connection.
+  function disposeLater(opened: Promise<Opened>): void {
+    setTimeout(
+      () =>
+        void opened.then(
+          (o) => o.dispose(),
+          () => {},
+        ),
+      DATA_TIMEOUT_MS,
+    );
+  }
+
+  function openFor(
+    page: string,
+    n: Native,
+    specs: Record<string, Spec>,
+    secrets: Secrets,
+  ): Promise<Opened> {
     const key = JSON.stringify(specs);
-    if (current?.key === key) return current.opened;
-    const previous = current;
-    const opened = open(n, specs);
-    current = { key, opened };
-    // In-flight renders may still hold the previous connection. The delay does not bound them:
-    // renderPage's module loading is unbounded, so a slower render reads from a disposed connection.
-    if (previous)
-      setTimeout(
-        () =>
-          void previous.opened.then(
-            (o) => o.dispose(),
-            () => {},
-          ),
-        DATA_TIMEOUT_MS,
-      );
+    const previous = pages.get(page);
+    if (previous?.key === key) return previous.opened;
+    const opened = open(n, specs, secrets);
+    pages.set(page, { key, opened });
+    if (previous) disposeLater(previous.opened);
     return opened;
   }
 
-  async function engineFor(props: RootProps): Promise<Lookup> {
+  function forget(page: string): void {
+    const previous = pages.get(page);
+    if (!previous) return;
+    pages.delete(page);
+    disposeLater(previous.opened);
+  }
+
+  async function engineFor(page: string, props: RootProps): Promise<Lookup> {
     const failures: Record<string, string> = {};
     if (Object.keys(props.data).length === 0)
       return { engine: undefined, failures };
     const n = await nativeOnce();
     if (typeof n === "string")
       return { engine: undefined, failures, skipped: n };
-    const specs = await databases(props, failures);
-    const opened = openFor(n, specs);
+    const { specs, secrets } = await databases(props, failures);
+    const opened = openFor(page, n, specs, secrets);
     try {
-      const { connect, metadataFns, failures: attach } = await opened;
-      Object.assign(failures, attach);
+      const {
+        connect,
+        metadataFns,
+        failures: attach,
+        setSecrets,
+      } = await opened;
+      Object.assign(failures, attach, await setSecrets(secrets));
       for (const [alias, message] of Object.entries(failures))
         logOnce(`no server data for ${alias}: ${message}`);
       return { engine: { connect, metadataFns }, failures };
     } catch (err) {
-      if (current?.opened === opened) current = undefined;
+      if (pages.get(page)?.opened === opened) pages.delete(page);
       const message = messageOf(err);
       logOnce(`no server data: ${message}`);
       return { engine: undefined, failures, skipped: message };
@@ -205,10 +281,14 @@ export function serverData(token?: TokenFn): ServerData {
 
   return {
     engineFor,
-    stop: () =>
-      void current?.opened.then(
-        (o) => o.dispose(),
-        () => {},
-      ),
+    forget,
+    stop: () => {
+      for (const { opened } of pages.values())
+        void opened.then(
+          (o) => o.dispose(),
+          () => {},
+        );
+      pages.clear();
+    },
   };
 }

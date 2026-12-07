@@ -12,9 +12,11 @@ import {
 } from "./page-lock";
 import { PagesError } from "./pages";
 import { SRC_DIR, UI_DIR } from "./paths";
+import { VIEW_KEY_HEADER } from "./query-wire";
+import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
 import type { ServeOptions } from "./server";
 
-type Running = Required<LockInfo>;
+type Running = Required<Omit<LockInfo, "viewKey">> & { viewKey?: string };
 
 const START_TIMEOUT_MS = 60_000;
 const CLI = path.join(SRC_DIR, "cli.ts");
@@ -34,9 +36,7 @@ async function healthy(lock: Running): Promise<boolean> {
   }
 }
 
-export type PageServerOptions = ServeOptions & { oidcLogin: boolean };
-
-function spawnServer(options: PageServerOptions): ReturnType<typeof spawn> {
+function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
   const log = openSync(LOG, "a");
   const child = spawn(
     process.execPath,
@@ -48,7 +48,6 @@ function spawnServer(options: PageServerOptions): ReturnType<typeof spawn> {
       "--host",
       options.hostname,
       ...(options.ssr === false ? ["--no-ssr"] : []),
-      ...(options.oidcLogin ? ["--oidc-login"] : []),
     ],
     { detached: true, stdio: ["ignore", log, log] },
   );
@@ -58,7 +57,7 @@ function spawnServer(options: PageServerOptions): ReturnType<typeof spawn> {
 
 // The first caller to create LOCK starts the server; everyone else waits for its port.
 export async function findOrStartServer(
-  options: PageServerOptions,
+  options: ServeOptions,
 ): Promise<Running> {
   mkdirSync(UI_DIR, { recursive: true });
   const deadline = Date.now() + START_TIMEOUT_MS;
@@ -88,11 +87,19 @@ export async function findOrStartServer(
 export class PageServerClient {
   private lock: Running | undefined;
 
-  constructor(private readonly options: PageServerOptions) {}
+  constructor(private readonly options: ServeOptions) {}
 
   async baseUrl(): Promise<string> {
     if (!this.lock) await this.connect();
     return this.lock!.url;
+  }
+
+  // Sent to the MCP panel, which reads this server's data routes from its host's origin.
+  async viewKey(): Promise<string> {
+    if (!this.lock) await this.connect();
+    const key = this.lock!.viewKey;
+    if (!key) throw new Error("page server has no view key; restart it");
+    return key;
   }
 
   async connect(): Promise<void> {
@@ -137,6 +144,33 @@ export class PageServerClient {
 
   removePage(page: string): Promise<string> {
     return this.call(`pages/${encodeURIComponent(page)}`, { method: "DELETE" });
+  }
+
+  // The URL that starts sign-in for the server at `wsUrl`; the page server receives the redirect.
+  async login(wsUrl: string, returnTo?: string): Promise<string> {
+    const reply: { url: string } = JSON.parse(
+      await this.call("login", {
+        method: "POST",
+        body: JSON.stringify({ url: wsUrl, returnTo }),
+      }),
+    );
+    return reply.url;
+  }
+
+  // The issuers `page` still needs a sign-in to, each with the link that starts it.
+  async signIns(page: string): Promise<{ issuer: string; url: string }[]> {
+    const base = await this.baseUrl();
+    const res = await fetch(
+      new URL(SIGN_IN_PREFIX + encodeURIComponent(page), base),
+      { headers: { [VIEW_KEY_HEADER]: await this.viewKey() } },
+    );
+    const body = await res.text();
+    if (!res.ok) throw new PagesError(body);
+    const signIns: SignIn[] = JSON.parse(body);
+    return signIns.map(({ issuer, alias }) => ({
+      issuer,
+      url: new URL(loginPath(alias, page), base).href,
+    }));
   }
 
   async listPages(): Promise<{ page: string; url: string }[]> {

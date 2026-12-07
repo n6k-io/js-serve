@@ -39,7 +39,12 @@ export const PANEL_META = {
   },
 };
 
-export function shown(base: string, page: string, text: string) {
+export function shown(
+  base: string,
+  viewKey: string,
+  page: string,
+  text: string,
+) {
   const modules = [PREAMBLE, entryUrl(page)].map((m) => new URL(m, base).href);
   return {
     content: [{ type: "text" as const, text }],
@@ -47,6 +52,7 @@ export function shown(base: string, page: string, text: string) {
       page,
       status: "shown in the side panel",
       url: new URL(`${page}/`, base).href,
+      viewKey,
       modules,
     },
     _meta: { ui: { resourceUri: PANEL_URI } },
@@ -71,7 +77,12 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient): void {
       const listed = await pages.listPages();
       if (!listed.some((p) => p.page === page))
         throw new PagesError(`no page ${page}`);
-      return shown(await pages.baseUrl(), page, `showing ${page}`);
+      return shown(
+        await pages.baseUrl(),
+        await pages.viewKey(),
+        page,
+        `showing ${page}`,
+      );
     },
   );
   registerAppResource(

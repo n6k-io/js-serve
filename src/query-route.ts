@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { TAG, type QueryReply } from "./query-wire";
-import { SECRET_MESSAGES, type SecretProblem } from "./secret";
+import { REFUSED } from "./isolation";
 import type { ServerData } from "./ssr-data";
 import { send, type Site } from "./server";
 
@@ -26,20 +26,18 @@ export async function readBody(req: IncomingMessage): Promise<string> {
 
 export async function serveQuery(
   site: Site,
-  data: ServerData | undefined,
+  data: ServerData,
   req: IncomingMessage,
   res: ServerResponse,
   key: string,
-  refused: () => SecretProblem | undefined,
+  refused: () => boolean,
 ): Promise<void> {
-  const problem = refused();
-  if (problem) return send(res, 403, SECRET_MESSAGES[problem]);
+  if (refused()) return send(res, 403, REFUSED);
   if (req.method !== "POST") return send(res, 405, "POST the SQL");
   const page = site.page(decodeURIComponent(key));
   if (!page) return send(res, 404, `no page ${key}`);
-  if (!data) return send(res, 503, "server data is off (--no-ssr)");
   const sql = await readBody(req);
-  const { engine, skipped } = await data.engineFor(page.rootProps());
+  const { engine, skipped } = await data.engineFor(page.key, page.rootProps());
   if (!engine) return send(res, 503, skipped ?? `${page.key}: no data sources`);
   const conn = await engine.connect();
   try {

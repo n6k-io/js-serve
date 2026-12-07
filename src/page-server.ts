@@ -4,6 +4,7 @@ import { PageStore, type Attach } from "./page-store";
 import { OidcLogins } from "./oidc";
 import { CONTROL_PREFIX, LOCK, readLock } from "./page-lock";
 import { readBody } from "./query-route";
+import { CALLBACK_PATH } from "./sign-in";
 import {
   checkPage,
   reloadPage,
@@ -20,21 +21,26 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function random(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+    "base64url",
+  );
+}
+
 // The one HTTP server shared by every `n6k-serve mcp` process; they find it through LOCK.
 // Resolves once it has shut down: no connections left for the grace period, or a signal.
 export async function runPageServer(
   options: ServeOptions,
   version: string,
-  oidcLogin: boolean,
 ): Promise<void> {
-  const token = Buffer.from(
-    crypto.getRandomValues(new Uint8Array(32)),
-  ).toString("base64url");
+  const token = random();
+  const viewKey = random();
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
-  const site = new PageStore((key) => reloadPage(server, key), oidcLogin);
-  const logins = oidcLogin ? new OidcLogins() : undefined;
+  const site = new PageStore((key) => reloadPage(server, key));
+  const logins = new OidcLogins();
+  const redirectUri = () => new URL(CALLBACK_PATH, server.url).href;
   const urlOf = (page: string) => new URL(`${page}/`, server.url).href;
 
   const hold = (req: IncomingMessage, res: ServerResponse) => {
@@ -71,9 +77,28 @@ export async function runPageServer(
     if (req.method !== "DELETE") return send(res, 405, "PUT or DELETE");
     try {
       site.remove(key);
+      server.forget(key);
       send(res, 200, `removed ${key}`);
     } catch (err) {
       send(res, 404, messageOf(err));
+    }
+  };
+
+  const startLogin = async (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      const { url, returnTo }: { url: string; returnTo?: string } = JSON.parse(
+        await readBody(req),
+      );
+      send(
+        res,
+        200,
+        JSON.stringify({
+          url: await logins.start(url, redirectUri(), returnTo),
+        }),
+        json,
+      );
+    } catch (err) {
+      send(res, 502, messageOf(err));
     }
   };
 
@@ -104,6 +129,10 @@ export async function runPageServer(
         send(res, 200, pages(), json);
         break;
       }
+      case "login": {
+        await startLogin(req, res);
+        break;
+      }
       default: {
         if (route.startsWith("pages/"))
           await pageRoute(decodeURIComponent(route.slice(6)), req, res);
@@ -116,11 +145,26 @@ export async function runPageServer(
   const server = await startServer(site, {
     ...options,
     origins: ["*"],
+    viewKey,
     control,
-    token: (_alias, url) =>
-      logins && url
-        ? logins.sessionFor(url).then((session) => session.token())
-        : undefined,
+    token: (_alias, url) => logins.token(url),
+    login: async (alias, key, returnTo) => {
+      const url = site.page(key)?.rootProps().data[alias];
+      if (!url) throw new Error(`no source ${alias} on page ${key}`);
+      return logins.start(url, redirectUri(), returnTo);
+    },
+    logout: () => logins.logout(),
+    callback: async (params) => {
+      const error = params.get("error");
+      if (error)
+        throw new Error(
+          [error, params.get("error_description")].filter(Boolean).join(": "),
+        );
+      return logins.complete(
+        params.get("state") ?? "",
+        params.get("code") ?? "",
+      );
+    },
   });
   writeFileSync(
     LOCK,
@@ -129,6 +173,7 @@ export async function runPageServer(
       port: server.port,
       url: server.url,
       token,
+      viewKey,
       version,
     }),
   );

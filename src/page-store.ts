@@ -65,16 +65,13 @@ function checkAttach(content: string): void {
   }
 }
 
-function rootPropsOf(file: string, oidc: boolean): RootProps {
+function rootPropsOf(file: string): RootProps {
   const sources = resolveData(parseAttachUrls(readFileSync(file, "utf8")), []);
   const entries = Object.entries(sources);
   return {
     data: Object.fromEntries(entries.map(([a, s]) => [a, s.url])),
     tokens: Object.fromEntries(entries.map(([a, s]) => [a, s.token])),
     catalogs: Object.fromEntries(entries.map(([a, s]) => [a, s.catalog])),
-    ...(oidc && {
-      oidc: entries.filter(([, s]) => s.token === "").map(([a]) => a),
-    }),
   };
 }
 
@@ -82,10 +79,7 @@ function rootPropsOf(file: string, oidc: boolean): RootProps {
 export class PageStore implements Site {
   private readonly entries = new Map<string, ServedPage>();
 
-  constructor(
-    private readonly onChange: (key: string) => void,
-    private readonly oidc = false,
-  ) {
+  constructor(private readonly onChange: (key: string) => void) {
     mkdirSync(PAGES_DIR, { recursive: true });
     for (const file of readdirSync(PAGES_DIR))
       if (file.endsWith(".mdx")) this.load(path.basename(file, ".mdx"));
@@ -115,7 +109,7 @@ export class PageStore implements Site {
       file,
       layout: DEFAULT_LAYOUT,
       layoutProps: { page, source: sourceUrl(page) },
-      rootProps: () => rootPropsOf(file, this.oidc),
+      rootProps: () => rootPropsOf(file),
     };
     this.entries.set(page, served);
     return served;

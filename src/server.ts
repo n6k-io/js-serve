@@ -1,30 +1,32 @@
 import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Plugin, type ViteDevServer } from "vite";
-import {
-  bundleN6kDuckDB,
-  crossOriginIsolation,
-  n6kWasmExtensions,
-} from "@n6k.io/build/vite";
+import { bundleN6kDuckDB } from "@n6k.io/build/vite";
 import {
   SOURCE_PREFIX,
   serveFavicon,
   serveFont,
   serveSource,
 } from "./files-route";
+import { crossSite } from "./isolation";
 import {
-  SECRET_MESSAGES,
-  SECRET_PARAM,
-  refusalPage,
-  sameSecret,
-  secretCookie,
-  secretProblem,
-  type SecretProblem,
-} from "./secret";
+  CALLBACK_PATH,
+  LOGOUT_PATH,
+  LOGIN_PREFIX,
+  SIGN_IN_PREFIX,
+  STATUS_PREFIX,
+} from "./sign-in";
+import {
+  serveCallback,
+  serveLogout,
+  serveLogin,
+  serveSignIns,
+  serveStatus,
+} from "./sign-in-route";
+import { serveSite } from "./site-route";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
-import { shell, withServerRender } from "./ssr";
 import { serverData, type ServerData } from "./ssr-data";
 import { stderrLogger } from "./vite-log";
 import {
@@ -53,10 +55,16 @@ export type ServeOptions = {
   hostname: string;
   port: number;
   origins: string[];
-  // `url` is given only for server-side reads; the browser token route passes the alias alone.
-  token?: (alias: string, url?: string) => Promise<string> | undefined;
-  secret?: string;
+  token?: (alias: string, url: string) => Promise<string> | undefined;
+  // Lets the MCP panel, on its host's origin, read the data routes.
+  viewKey?: string;
   ssr?: boolean;
+  // login resolves to the issuer's authorize URL; callback to who signed in.
+  login?: (alias: string, page: string, returnTo?: string) => Promise<string>;
+  callback?: (
+    params: URLSearchParams,
+  ) => Promise<{ user: string; returnTo?: string }>;
+  logout?: () => Promise<void>;
   // Runs before every other route; true when it answered the request.
   control?: (
     req: IncomingMessage,
@@ -69,10 +77,10 @@ export type Server = {
   url: string;
   port: number;
   vite: ViteDevServer;
+  forget: (key: string) => void;
   stop: () => Promise<void>;
 };
 
-export const TOKEN_PREFIX = "/_n6k/token/";
 export function send(
   res: ServerResponse,
   status: number,
@@ -83,117 +91,25 @@ export function send(
   res.end(body);
 }
 
-function redirectWithSecret(
-  res: ServerResponse,
-  url: URL,
-  cookie: string,
-  secret: string,
-): void {
-  if (!sameSecret(url.searchParams.get(SECRET_PARAM), secret))
-    return send(res, 403, "wrong secret");
-  url.searchParams.delete(SECRET_PARAM);
-  res.writeHead(303, {
-    Location: url.pathname + url.search,
-    "Set-Cookie": `${cookie}=${secret}; Path=/; HttpOnly; SameSite=Lax`,
-  });
-  res.end();
-}
-
-async function serveToken(
-  options: ServeOptions,
-  res: ServerResponse,
-  alias: string,
-  refused: () => SecretProblem | undefined,
-): Promise<void> {
-  const problem = refused();
-  if (problem) return send(res, 403, SECRET_MESSAGES[problem]);
-  const pending = options.token?.(alias);
-  if (!pending) return send(res, 404, `no token for ${alias}`);
-  try {
-    send(res, 200, await pending, { "Cache-Control": "no-store" });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error(`token for ${alias}: ${message}`);
-    send(res, 502, message);
-  }
-}
-
-async function serveSite(
-  vite: ViteDevServer,
-  site: Site,
-  res: ServerResponse,
-  url: URL,
-  refused: () => SecretProblem | undefined,
-  data: ServerData | undefined,
-): Promise<boolean> {
-  const { pathname } = url;
-  const resolved = site.resolve(pathname);
-  if (resolved?.kind === "redirect") {
-    res.writeHead(308, { Location: resolved.to });
-    res.end();
-    return true;
-  }
-  const html = { "Content-Type": "text/html; charset=utf-8" };
-  if (resolved?.kind === "html") {
-    send(res, 200, resolved.body, html);
-    return true;
-  }
-  if (resolved?.kind !== "page" || resolved.rest !== "/") return false;
-  const problem = refused();
-  if (problem) {
-    send(res, 403, refusalPage(problem), html);
-    return true;
-  }
-  const base = await vite.transformIndexHtml(pathname, shell(resolved.page));
-  const page = { page: resolved.page, search: url.search };
-  send(
-    res,
-    200,
-    data ? await withServerRender(vite, page, base, data) : base,
-    html,
-  );
-  return true;
-}
-
-function routes(
-  site: Site,
-  options: ServeOptions,
-  port: () => number,
-  data: ServerData | undefined,
-): Plugin {
-  const logged = new Set<SecretProblem>();
-  const refused = (
-    req: IncomingMessage,
-    cookie: string,
-  ): SecretProblem | undefined => {
-    if (options.secret === undefined) return undefined;
-    const problem = secretProblem(req, cookie, options.secret);
-    if (problem && !logged.has(problem)) {
-      logged.add(problem);
-      console.error(SECRET_MESSAGES[problem]);
-    }
-    return problem;
-  };
+function routes(site: Site, options: ServeOptions, data: ServerData): Plugin {
   const handle = async (
     vite: ViteDevServer,
     req: IncomingMessage,
     res: ServerResponse,
     next: () => void,
   ): Promise<void> => {
-    const url = new URL(req.url ?? "/", "http://n6k");
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "n6k"}`);
     if (options.control && (await options.control(req, res, url))) return;
     const { pathname } = url;
-    const cookie = secretCookie(port());
-    if (options.secret !== undefined && url.searchParams.has(SECRET_PARAM))
-      return redirectWithSecret(res, url, cookie, options.secret);
-    const check = () => refused(req, cookie);
-    if (pathname.startsWith(TOKEN_PREFIX))
-      return serveToken(
-        options,
-        res,
-        pathname.slice(TOKEN_PREFIX.length),
-        check,
-      );
+    const check = () => crossSite(req, options.viewKey);
+    if (pathname.startsWith(LOGIN_PREFIX))
+      return serveLogin(options, res, url, check);
+    if (pathname === CALLBACK_PATH) return serveCallback(options, res, url);
+    if (pathname === LOGOUT_PATH) return serveLogout(options, req, res, check);
+    if (pathname.startsWith(SIGN_IN_PREFIX))
+      return serveSignIns(site, options, res, pathname, check);
+    if (pathname.startsWith(STATUS_PREFIX))
+      return serveStatus(site, options, data, res, pathname, check);
     if (pathname.startsWith(SOURCE_PREFIX))
       return serveSource(
         site,
@@ -211,10 +127,8 @@ function routes(
         check,
       );
     if (pathname === "/favicon.ico") return serveFavicon(res);
-    if (await serveSite(vite, site, res, url, check, data)) return;
+    if (await serveSite(vite, site, options, res, url, check, data)) return;
     if (serveFont(res, pathname)) return;
-    const problem = check();
-    if (problem) return send(res, 403, SECRET_MESSAGES[problem]);
     next();
   };
 
@@ -232,8 +146,7 @@ export async function startServer(
   site: Site,
   options: ServeOptions,
 ): Promise<Server> {
-  let port = options.port;
-  const data = (options.ssr ?? true) ? serverData(options.token) : undefined;
+  const data = serverData(options.token);
   const vite = await createServer({
     root: SERVE_ROOT,
     cacheDir: process.env.N6K_VITE_CACHE_DIR,
@@ -243,11 +156,10 @@ export async function startServer(
     appType: "custom",
     clearScreen: false,
     customLogger: stderrLogger(),
+    // @n6k.io/runtime's index imports its browser DuckDB root, which needs the bundle module.
     plugins: [
-      crossOriginIsolation(),
-      routes(site, options, () => port, data),
+      routes(site, options, data),
       bundleN6kDuckDB(),
-      n6kWasmExtensions(),
       ...n6kServePlugins(site.page),
     ],
     resolve: N6K_RESOLVE,
@@ -268,15 +180,16 @@ export async function startServer(
   const address = vite.httpServer?.address();
   if (!address || typeof address === "string")
     throw new Error("vite: no TCP address after listen");
-  port = address.port;
+  const { port } = address;
   const url =
     vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
   return {
     url,
     port,
     vite,
+    forget: (key) => data.forget(key),
     stop: async () => {
-      data?.stop();
+      data.stop();
       await vite.close();
     },
   };

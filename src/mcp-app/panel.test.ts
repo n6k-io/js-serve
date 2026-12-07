@@ -145,7 +145,7 @@ test("panel HTML is self-contained and the same from every mcp process", async (
   const loaded = await fetch(entry!, { headers: ORIGIN });
   expect(loaded.status).toBe(200);
   expect(loaded.headers.get("access-control-allow-origin")).toBe("*");
-  expect(await loaded.text()).toContain("panelTree");
+  expect(await loaded.text()).toContain("root.tsx");
 }, 60_000);
 
 let gateway: Subprocess | undefined;

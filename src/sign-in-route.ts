@@ -1,0 +1,196 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { SignInRequired } from "./oidc";
+import { REFUSED } from "./isolation";
+import {
+  LOGIN_PREFIX,
+  SIGN_IN_CSS,
+  SIGN_IN_PREFIX,
+  STATUS_PREFIX,
+  type PageStatus,
+  escapeHtml,
+  loginPath,
+  signInMarkup,
+  type SignIn,
+} from "./sign-in";
+import { send, type ServeOptions, type Site } from "./server";
+import type { ServerData } from "./ssr-data";
+import type { RootProps } from "./vite-plugin";
+
+const CHECK_TIMEOUT_MS = 10_000;
+const HTML = { "Content-Type": "text/html; charset=utf-8" };
+
+const messageOf = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
+// A source that cannot be reached is left to fail on its own reads; only a
+// missing sign-in is reported.
+export async function signInsNeeded(
+  options: ServeOptions,
+  props: RootProps,
+): Promise<SignIn[]> {
+  const byIssuer = new Map<string, string>();
+  await Promise.all(
+    Object.entries(props.data).map(async ([alias, ws]) => {
+      if (props.tokens[alias]) return;
+      const pending = options.token?.(alias, ws);
+      if (!pending) return;
+      const timeout = new Promise<void>((resolve) =>
+        setTimeout(resolve, CHECK_TIMEOUT_MS),
+      );
+      try {
+        await Promise.race([pending, timeout]);
+      } catch (err) {
+        if (err instanceof SignInRequired && !byIssuer.has(err.issuer))
+          byIssuer.set(err.issuer, alias);
+      }
+    }),
+  );
+  return [...byIssuer].map(([issuer, alias]) => ({ issuer, alias }));
+}
+
+function page(title: string, body: string): string {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escapeHtml(title)}</title>
+    <style>body { margin: 0; }${SIGN_IN_CSS}</style>
+  </head>
+  <body>${body}</body>
+</html>`;
+}
+
+function message(title: string, detail: string): string {
+  return page(
+    title,
+    `<div class="n6k-sign-in"><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></div>`,
+  );
+}
+
+export function loginPage(
+  signIns: SignIn[],
+  pageKey: string,
+  returnTo: string,
+): string {
+  const back = `&returnTo=${encodeURIComponent(returnTo)}`;
+  return page(
+    "Sign in",
+    signInMarkup(signIns, (alias) => loginPath(alias, pageKey) + back),
+  );
+}
+
+export async function serveSignIns(
+  site: Site,
+  options: ServeOptions,
+  res: ServerResponse,
+  pathname: string,
+  refused: () => boolean,
+): Promise<void> {
+  if (refused()) return send(res, 403, REFUSED);
+  const key = decodeURIComponent(pathname.slice(SIGN_IN_PREFIX.length));
+  const served = site.page(key);
+  if (!served) return send(res, 404, `no page ${key}`);
+  const signIns = await signInsNeeded(options, served.rootProps());
+  send(res, 200, JSON.stringify(signIns), {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+}
+
+export async function serveStatus(
+  site: Site,
+  options: ServeOptions,
+  data: ServerData,
+  res: ServerResponse,
+  pathname: string,
+  refused: () => boolean,
+): Promise<void> {
+  if (refused()) return send(res, 403, REFUSED);
+  const key = decodeURIComponent(pathname.slice(STATUS_PREFIX.length));
+  const served = site.page(key);
+  if (!served) return send(res, 404, `no page ${key}`);
+  const props = served.rootProps();
+  const { failures, skipped } = await data.engineFor(key, props);
+  const tokens = await Promise.all(
+    Object.entries(props.data)
+      .filter(([alias]) => !props.tokens[alias])
+      .map(([alias, ws]) => options.token?.(alias, ws)?.catch(() => "")),
+  );
+  const status: PageStatus = {
+    failures: skipped
+      ? Object.fromEntries(Object.keys(props.data).map((a) => [a, skipped]))
+      : failures,
+    signedIn: tokens.some(Boolean),
+  };
+  send(res, 200, JSON.stringify(status), {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+}
+
+export async function serveLogin(
+  options: ServeOptions,
+  res: ServerResponse,
+  url: URL,
+  refused: () => boolean,
+): Promise<void> {
+  if (refused()) return send(res, 403, REFUSED);
+  if (!options.login) return send(res, 404, "sign-in is not offered here");
+  const alias = decodeURIComponent(url.pathname.slice(LOGIN_PREFIX.length));
+  try {
+    const to = await options.login(
+      alias,
+      url.searchParams.get("page") ?? "",
+      url.searchParams.get("returnTo") ?? undefined,
+    );
+    res.writeHead(303, { Location: to, "Cache-Control": "no-store" });
+    res.end();
+  } catch (err) {
+    send(res, 502, messageOf(err));
+  }
+}
+
+export async function serveLogout(
+  options: ServeOptions,
+  req: IncomingMessage,
+  res: ServerResponse,
+  refused: () => boolean,
+): Promise<void> {
+  if (refused()) return send(res, 403, REFUSED);
+  if (!options.logout) return send(res, 404, "sign-in is not offered here");
+  if (req.method !== "POST") return send(res, 405, "POST to sign out");
+  try {
+    await options.logout();
+    send(res, 200, "signed out");
+  } catch (err) {
+    send(res, 502, messageOf(err));
+  }
+}
+
+export async function serveCallback(
+  options: ServeOptions,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  if (!options.callback) return send(res, 404, "sign-in is not offered here");
+  try {
+    const { user, returnTo } = await options.callback(url.searchParams);
+    if (returnTo) {
+      res.writeHead(303, { Location: returnTo, "Cache-Control": "no-store" });
+      res.end();
+      return;
+    }
+    send(
+      res,
+      200,
+      message(
+        `Signed in as ${user}`,
+        "Return to where you started; the page loads on its own.",
+      ),
+      HTML,
+    );
+  } catch (err) {
+    send(res, 400, message("Sign-in failed", messageOf(err)), HTML);
+  }
+}

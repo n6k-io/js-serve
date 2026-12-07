@@ -79,11 +79,34 @@ export function startMcp(
     async ({ page, mdx, attach }) => {
       const url = await pages.setPage(page, mdx, attach);
       return hasPanel(mcp)
-        ? shown(await pages.baseUrl(), page, `set ${page}`)
+        ? shown(
+            await pages.baseUrl(),
+            await pages.viewKey(),
+            page,
+            `set ${page}`,
+          )
         : text(url);
     },
   );
   registerPanel(mcp, pages);
+
+  mcp.registerTool(
+    "sign_in",
+    {
+      description:
+        "Links that sign the user in to the data sources a page reads. Give the user each link to open in their browser; the page loads once they have signed in. Call it when the page asks the user to sign in.",
+      inputSchema: z.object({ page: z.string() }),
+    },
+    async ({ page }) => {
+      const signIns = await pages.signIns(page);
+      if (signIns.length === 0) return text(`${page}: already signed in`);
+      return text(
+        signIns
+          .map(({ issuer, url }) => `Sign in to ${issuer}: ${url}`)
+          .join("\n"),
+      );
+    },
+  );
 
   mcp.registerTool(
     "remove_page",

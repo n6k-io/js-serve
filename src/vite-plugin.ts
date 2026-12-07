@@ -10,7 +10,6 @@ export type RootProps = {
   data: Record<string, string>;
   tokens: Record<string, string>;
   catalogs?: Record<string, string>;
-  oidc?: string[];
 };
 
 export type LayoutProps = {
@@ -57,7 +56,6 @@ function entryModule(page: PageSource): string {
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { hydrate } from "@tanstack/react-query";
 import Root from ${JSON.stringify(path.join(SRC_DIR, "root.tsx"))};
-import { inPanel, panelTree } from ${JSON.stringify(path.join(SRC_DIR, "mcp-app", "panel-tree.tsx"))};
 import { newQueryClient } from ${JSON.stringify(path.join(SRC_DIR, "query-client.ts"))};
 import { CLIENT_DATA, STATE_ID } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
 import Layout from ${JSON.stringify(page.layout)};
@@ -67,11 +65,12 @@ document.querySelector(${JSON.stringify(`style[${SSR_STYLE_ATTR}]`)})?.remove();
 const client = newQueryClient();
 const state = document.getElementById(STATE_ID);
 if (state) hydrate(client, JSON.parse(state.textContent));
-const props = ${JSON.stringify(page.rootProps())};
 const content = createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page));
-const tree = inPanel()
-  ? panelTree(${key}, Object.keys(props.data), client, content)
-  : createElement(Root, { ...props, client }, content);
+const tree = createElement(
+  Root,
+  { page: ${key}, aliases: ${JSON.stringify(Object.keys(page.rootProps().data))}, client },
+  content,
+);
 const container = document.getElementById("root");
 const onRecoverableError = (error) => {
   if (!String(error?.message).includes(CLIENT_DATA)) reportError(error);

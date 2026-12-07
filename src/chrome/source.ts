@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { serverUrl, viewHeaders } from "../page-origin";
 
 export type Source =
   | { state: "loading" }
@@ -10,7 +11,10 @@ const cache = new Map<string, Promise<string>>();
 export function fetchSource(url: string): Promise<string> {
   let pending = cache.get(url);
   if (!pending) {
-    pending = fetch(url, { cache: "no-store" }).then(async (res) => {
+    pending = fetch(serverUrl(url), {
+      cache: "no-store",
+      headers: viewHeaders(),
+    }).then(async (res) => {
       const body = await res.text();
       if (!res.ok) throw new Error(body);
       return body;

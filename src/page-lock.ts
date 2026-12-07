@@ -12,6 +12,7 @@ export type LockInfo = {
   port?: number;
   url?: string;
   token?: string;
+  viewKey?: string;
   version?: string;
 };
 

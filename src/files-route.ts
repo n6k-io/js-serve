@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { findFont } from "./assets";
 import { SRC_DIR } from "./paths";
-import { SECRET_MESSAGES, type SecretProblem } from "./secret";
+import { REFUSED } from "./isolation";
 import { send, type Site } from "./server";
 
 export const SOURCE_PREFIX = "/_n6k/source/";
@@ -19,10 +19,9 @@ export async function serveSource(
   site: Site,
   res: ServerResponse,
   key: string,
-  refused: () => SecretProblem | undefined,
+  refused: () => boolean,
 ): Promise<void> {
-  const problem = refused();
-  if (problem) return send(res, 403, SECRET_MESSAGES[problem]);
+  if (refused()) return send(res, 403, REFUSED);
   const page = site.page(decodeURIComponent(key));
   if (!page) return send(res, 404, `no page ${key}`);
   send(res, 200, await Bun.file(page.file).text(), {

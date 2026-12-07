@@ -83,6 +83,7 @@ test("mcp adds, stores and removes pages", async () => {
     "search_components",
     "set_page",
     "show_page",
+    "sign_in",
   ]);
 
   const set = await mcp.call("set_page", { page: "p", mdx: "# one" });
@@ -122,9 +123,8 @@ test("mcp adds, stores and removes pages", async () => {
   expect(front).toMatch(/^---\nattach:/);
   expect(front).toContain("ws://127.0.0.1:1/ws");
   const dEntry = await entry(attached.text);
-  expect(dEntry).toContain('"db":"ws://127.0.0.1:1/ws"');
-  expect(dEntry).toContain('"foo":"ws://127.0.0.1:2/ws"');
-  expect(dEntry).toContain('"foo":"bar"');
+  expect(dEntry).toContain('aliases: ["db","foo"]');
+  expect(dEntry).not.toContain("ws://127.0.0.1");
   expect(
     await failed("set_page", {
       page: "e",

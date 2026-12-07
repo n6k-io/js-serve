@@ -25,7 +25,6 @@ const DATA: Record<DataState, { level: Level; detail: string }> = {
   connected: { level: "ok", detail: "connected" },
   connecting: { level: "pending", detail: "connecting…" },
   reconnecting: { level: "warn", detail: "reconnecting…" },
-  "sign-in": { level: "warn", detail: "waiting for sign-in, see terminal" },
   disconnected: { level: "error", detail: "disconnected" },
   error: { level: "error", detail: "error" },
 };

@@ -1,116 +1,102 @@
-import { useState, useSyncExternalStore, type ReactNode } from "react";
-import { duckdbBundle } from "virtual:n6k-duckdb-bundle";
-import { N6kDuckDB, type DatabaseSpec, type SocketSpec } from "@n6k.io/db";
+import { useEffect, useState, type ReactNode } from "react";
+import { serverN6k } from "@n6k.io/db";
 import type { Connect, MetadataFns } from "@n6k.io/ui/duckdb";
 import type { QueryClient } from "@tanstack/react-query";
 import { DataTree, type DataState } from "./data-tree";
+import { PANEL_SIGN_OUT } from "./mcp-app/panel-flag";
+import { serverUrl, viewHeaders } from "./page-origin";
+import { QUERY_PREFIX, httpConnection } from "./query-wire";
+import { LOGOUT_PATH, STATUS_PREFIX, type PageStatus } from "./sign-in";
 
-type SignIn = (alias: string, waiting: boolean) => void;
-
-async function fetchToken(alias: string, signIn: SignIn): Promise<string> {
-  const waiting = setTimeout(() => {
-    console.warn(`${alias}: waiting for sign-in, see the n6k-serve terminal`);
-    signIn(alias, true);
-  }, 2000);
-  try {
-    const res = await fetch(`/_n6k/token/${alias}`, { cache: "no-store" });
-    const body = await res.text();
-    if (!res.ok) {
-      console.error(`${alias}: no token: ${body}`);
-      throw new Error(`token for ${alias}: ${body}`);
-    }
-    return body;
-  } finally {
-    clearTimeout(waiting);
-    signIn(alias, false);
-  }
+function route(prefix: string, page: string): string {
+  return serverUrl(prefix + encodeURIComponent(page));
 }
 
-function engine(
-  data: Record<string, string>,
-  tokens: Record<string, string>,
-  catalogs: Record<string, string>,
-  oidc: string[],
-  signIn: SignIn,
-): N6kDuckDB {
-  const sockets: Record<string, SocketSpec> = {};
-  const databases: Record<string, DatabaseSpec> = {};
-  for (const [alias, url] of Object.entries(data)) {
-    sockets[alias] = {
-      connect: () => new WebSocket(url),
-      token: oidc.includes(alias)
-        ? () => fetchToken(alias, signIn)
-        : Object.hasOwn(tokens, alias)
-          ? tokens[alias]!
-          : "",
-    };
-    databases[alias] = {
-      socket: alias,
-      catalog: Object.hasOwn(catalogs, alias) ? catalogs[alias]! : alias,
-    };
+// The panel cannot reload into its page: its loader signs out and waits for the
+// next sign-in, and the page then reads again.
+async function signOut(client: QueryClient | undefined): Promise<boolean> {
+  const panel: unknown = Reflect.get(globalThis, PANEL_SIGN_OUT);
+  if (typeof panel === "function") {
+    await panel();
+    await client?.invalidateQueries();
+    return true;
   }
-  return new N6kDuckDB({
-    bundle: duckdbBundle,
-    sockets,
-    databases,
-  });
+  await fetch(serverUrl(LOGOUT_PATH), { method: "POST" });
+  location.reload();
+  return false;
 }
 
+function usePageStatus(page: string, version: number): PageStatus | undefined {
+  const [status, setStatus] = useState<PageStatus>();
+  useEffect(() => {
+    let stopped = false;
+    void fetch(route(STATUS_PREFIX, page), {
+      cache: "no-store",
+      headers: viewHeaders(),
+    })
+      .then((res) => (res.ok ? res.json() : undefined))
+      .then((found: PageStatus | undefined) => {
+        if (!stopped && found) setStatus(found);
+      });
+    return () => {
+      stopped = true;
+    };
+  }, [page, version]);
+  return status;
+}
+
+// Every read runs on the server's DuckDB for this page; the browser holds no
+// data-source token.
 export default function Root({
   children,
-  data = {},
-  tokens = {},
-  catalogs = {},
-  oidc = [],
+  page,
+  aliases,
   client,
   server,
   search = null,
 }: {
   children: ReactNode;
-  data?: Record<string, string>;
-  tokens?: Record<string, string>;
-  catalogs?: Record<string, string>;
-  oidc?: string[];
+  page: string;
+  aliases: string[];
   client?: QueryClient;
-  // Server render: replaces the browser engine's connect and metadataFns; status stays the browser engine's so markup matches the client.
+  // Server render: the server's engine, read in process instead of over HTTP.
   // Catalog states come from metadataFns.catalogs; see serverN6k (@n6k.io/db) for how they match the client's read keys.
   server?: { connect: Connect; metadataFns?: MetadataFns };
   search?: string | null;
 }) {
-  const [signingIn, setSigningIn] = useState<ReadonlySet<string>>(new Set());
-  const [duckdb] = useState(() =>
-    engine(data, tokens, catalogs, oidc, (alias, waiting) =>
-      setSigningIn((prev) => {
-        if (prev.has(alias) === waiting) return prev;
-        const next = new Set(prev);
-        if (waiting) next.add(alias);
-        else next.delete(alias);
-        return next;
-      }),
+  const [engine] = useState(() =>
+    serverN6k(
+      httpConnection(route(QUERY_PREFIX, page), viewHeaders()),
+      aliases,
     ),
   );
-  const { connStatus, errors } = useSyncExternalStore(
-    duckdb.subscribe,
-    duckdb.getSnapshot,
-    duckdb.getSnapshot,
-  );
+  const [version, setVersion] = useState(0);
+  const pageStatus = usePageStatus(page, version);
   const status = Object.fromEntries(
-    Object.keys(data).map((alias): [string, DataState] => [
+    aliases.map((alias): [string, DataState] => [
       alias,
-      signingIn.has(alias)
-        ? "sign-in"
-        : Object.hasOwn(errors, alias)
+      pageStatus === undefined
+        ? "connecting"
+        : Object.hasOwn(pageStatus.failures, alias)
           ? "error"
-          : (connStatus[alias] ?? "connecting"),
+          : "connected",
     ]),
   );
   return (
     <DataTree
       client={client}
-      connect={server?.connect ?? duckdb.connect}
-      metadataFns={server?.metadataFns ?? duckdb.metadataFns}
+      connect={server?.connect ?? engine.connect}
+      metadataFns={server?.metadataFns ?? engine.metadataFns}
       status={status}
       search={search}
+      signOut={
+        pageStatus?.signedIn
+          ? () =>
+              void signOut(client).then(
+                (again) => again && setVersion((v) => v + 1),
+              )
+          : undefined
+      }
     >
       {children}
     </DataTree>
