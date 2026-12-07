@@ -1,0 +1,141 @@
+import { rmSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import type { Subprocess } from "bun";
+import {
+  configFile,
+  spawnMcp,
+  stopPageServer,
+  tempHome,
+  type Mcp,
+} from "./mcp-harness";
+import { QUERY_PREFIX, httpConnection } from "./query-wire";
+
+const N6KD = Bun.which("n6kd");
+const PORT = 20_000 + Math.floor(Math.random() * 20_000);
+const URL_WS = `ws://127.0.0.1:${PORT}/ws`;
+
+let cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const fn of cleanup) fn();
+  cleanup = [];
+});
+
+function home(): string {
+  const dir = tempHome();
+  cleanup.push(() => {
+    stopPageServer(dir);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+function started(dir: string, args: string[] = []): Mcp {
+  const mcp = spawnMcp(dir, args);
+  cleanup.push(() => mcp.proc.kill());
+  return mcp;
+}
+
+let gateway: Subprocess | undefined;
+
+beforeAll(async () => {
+  if (!N6KD) return;
+  gateway = Bun.spawn(
+    [
+      N6KD,
+      "-c",
+      "CREATE TABLE t AS SELECT i AS id FROM range(3) r(i)",
+      "--addr",
+      `127.0.0.1:${PORT}`,
+    ],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  for (let i = 0; i < 100; i++) {
+    const up = await fetch(`http://127.0.0.1:${PORT}/`).then(
+      () => true,
+      () => false,
+    );
+    if (up) return;
+    await Bun.sleep(100);
+  }
+  throw new Error(`n6kd not listening on ${PORT}`);
+}, 30_000);
+
+afterAll(() => gateway?.kill());
+
+test.skipIf(!N6KD)(
+  "servers and aliases are saved, shared by pages, and survive a restart",
+  async () => {
+    const dir = home();
+    const mcp = started(dir);
+    await mcp.init();
+
+    const none = await mcp.call("list_servers");
+    expect(none.text).toBe("no servers; add one with add_server");
+    const bad = await mcp.call("add_server", { name: "a b", url: URL_WS });
+    expect(bad.isError).toBe(true);
+    const noWs = await mcp.call("add_server", {
+      name: "gw",
+      url: `ws://127.0.0.1:${PORT}`,
+    });
+    expect(noWs.text).toContain("must end in /ws");
+
+    const added = await mcp.call("add_server", { name: "gw", url: URL_WS });
+    expect(added.isError).toBe(false);
+    expect(added.text).toContain(configFile(dir));
+    const again = await mcp.call("add_server", { name: "gw2", url: URL_WS });
+    expect(again.text).toContain('already added as server "gw"');
+
+    const everyServer = await mcp.call("list_catalogs");
+    expect(everyServer.text).toBe("gw.memory");
+    const oneServer = await mcp.call("list_catalogs", { server: "gw" });
+    expect(oneServer.text).toBe("memory");
+
+    const attached = await mcp.call("attach", {
+      server: "gw",
+      catalog: "memory",
+    });
+    expect(attached.text).toContain("memory.main.t: id BIGINT");
+    const taken = await mcp.call("attach", { server: "gw", catalog: "memory" });
+    expect(taken.text).toContain('alias "memory" is already attached from gw');
+    const listed = await mcp.call("list_servers");
+    expect(listed.text).toBe(`gw: ${URL_WS}, connected, attached: memory`);
+    expect(await Bun.file(configFile(dir)).text()).toContain("catalog: memory");
+
+    const page = await mcp.call("set_page", { page: "p", mdx: "# p\n" });
+    const rows = await httpConnection(
+      new URL(`${QUERY_PREFIX}p`, page.text).href,
+    ).query("SELECT count(*) AS n FROM memory.main.t");
+    expect(rows.toArray()[0]?.toJSON()).toEqual({ n: 3n });
+
+    stopPageServer(dir);
+    mcp.proc.kill();
+    await mcp.proc.exited;
+
+    const next = started(dir);
+    await next.init();
+    const after = await next.call("list_pages");
+    const [{ url }] = JSON.parse(after.text) as { url: string }[];
+    const reread = await httpConnection(
+      new URL(`${QUERY_PREFIX}p`, url).href,
+    ).query("SELECT count(*) AS n FROM memory.main.t");
+    expect(reread.toArray()[0]?.toJSON()).toEqual({ n: 3n });
+
+    const removed = await next.call("remove_server", { name: "gw" });
+    expect(removed.text).toContain("removed gw and its aliases memory");
+    const empty = await next.call("list_servers");
+    expect(empty.text).toBe("no servers; add one with add_server");
+  },
+  120_000,
+);
+
+test("--config names the config file; a bad one is reported", async () => {
+  const dir = home();
+  const file = `${dir}/elsewhere.yaml`;
+  await Bun.write(file, "servers:\n  x:\n    url: http://nope\n");
+  const mcp = started(dir, ["--config", file]);
+  await mcp.init();
+  const listed = await mcp.call("list_servers");
+  expect(listed.isError).toBe(true);
+  expect(listed.text).toContain(file);
+  expect(listed.text).toContain("must be ws:// or wss://");
+}, 60_000);

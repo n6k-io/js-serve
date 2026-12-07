@@ -1,7 +1,6 @@
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
-import type { Attach } from "./page-store";
 import {
   CONTROL_PREFIX,
   LOCK,
@@ -48,6 +47,7 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
       "--host",
       options.hostname,
       ...(options.ssr === false ? ["--no-ssr"] : []),
+      ...(options.config === undefined ? [] : ["--config", options.config]),
     ],
     { detached: true, stdio: ["ignore", log, log] },
   );
@@ -132,14 +132,44 @@ export class PageServerClient {
     return text;
   }
 
-  async setPage(page: string, mdx: string, attach?: Attach): Promise<string> {
+  async setPage(page: string, mdx: string): Promise<string> {
     const reply: { url: string } = JSON.parse(
       await this.call(`pages/${encodeURIComponent(page)}`, {
         method: "PUT",
-        body: JSON.stringify({ mdx, attach }),
+        body: JSON.stringify({ mdx }),
       }),
     );
     return reply.url;
+  }
+
+  listServers(): Promise<string> {
+    return this.call("data/servers");
+  }
+
+  addServer(name: string, url: string): Promise<string> {
+    return this.call("data/servers", {
+      method: "POST",
+      body: JSON.stringify({ name, url }),
+    });
+  }
+
+  removeServer(name: string): Promise<string> {
+    return this.call(`data/servers/${encodeURIComponent(name)}`, {
+      method: "DELETE",
+    });
+  }
+
+  listCatalogs(server?: string): Promise<string> {
+    const query =
+      server === undefined ? "" : `?server=${encodeURIComponent(server)}`;
+    return this.call(`data/catalogs${query}`);
+  }
+
+  attach(server: string, catalog: string, alias?: string): Promise<string> {
+    return this.call("data/attach", {
+      method: "POST",
+      body: JSON.stringify({ server, catalog, alias }),
+    });
   }
 
   removePage(page: string): Promise<string> {

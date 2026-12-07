@@ -21,7 +21,7 @@ export type ServerData = {
 
 type TokenFn = (alias: string, url: string) => Promise<string> | undefined;
 
-type Native = {
+export type Native = {
   create: typeof import("@n6k.io/db/native/create-native-duckdb").createNativeDuckDB;
   toWasmShape: typeof import("@n6k.io/db/native-wasm-adapter/adapter").toWasmShape;
   extension: string;
@@ -48,19 +48,19 @@ const REPO =
 // Pages send any SQL here. No local files, HTTP/S3/GCS/R2/Hugging Face, extension
 // loads or setting changes; n6k connections, their redials and TEMP secrets still
 // work. The filesystem names are those the built-in httpfs registers.
-const LOCKDOWN = [
+export const LOCKDOWN = [
   "SET disabled_filesystems = 'LocalFileSystem,HTTPFileSystem,S3FileSystem,HuggingFaceFileSystem'",
   "SET autoinstall_known_extensions = false",
   "SET autoload_known_extensions = false",
   "SET lock_configuration = true",
 ];
 
-const messageOf = (err: unknown) =>
+export const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
-const sql = (s: string) => `'${s.replaceAll("'", "''")}'`;
+export const sql = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
-function secretSql(scope: string, token: string): string {
+export function secretSql(scope: string, token: string): string {
   const name = `n6k_${Bun.hash(scope).toString(36)}`;
   return `CREATE OR REPLACE SECRET ${name} (TYPE n6k, TOKEN ${sql(token)}, SCOPE ${sql(scope)})`;
 }
@@ -70,7 +70,7 @@ function attachSql(alias: string, { path: url, options }: Spec): string {
   return `ATTACH ${sql(url)} AS "${alias.replaceAll('"', '""')}" (TYPE n6k, ${opts.join(", ")})`;
 }
 
-function within<T>(promise: Promise<T>, what: string): Promise<T> {
+export function within<T>(promise: Promise<T>, what: string): Promise<T> {
   return Promise.race([
     promise,
     new Promise<never>((_, reject) =>
@@ -88,7 +88,7 @@ function n6kUrl(ws: string): string | undefined {
   return m ? `n6k${m[1]}://${m[2]}${m[3] ?? ""}` : undefined;
 }
 
-async function loadNative(): Promise<Native> {
+export async function loadNative(): Promise<Native> {
   const [{ createNativeDuckDB }, { toWasmShape }] = await Promise.all([
     import("@n6k.io/db/native/create-native-duckdb"),
     import("@n6k.io/db/native-wasm-adapter/adapter"),

@@ -3,6 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
 import {
   GRACE_MS,
+  configFile,
   lockFile,
   pageServerPid,
   pagesDir,
@@ -79,9 +80,14 @@ test("mcp adds, stores and removes pages", async () => {
 
   const tools = await mcp.request("tools/list", {});
   expect(tools.result?.tools?.map((t) => t.name).toSorted()).toEqual([
+    "add_server",
+    "attach",
     "describe_component",
+    "list_catalogs",
     "list_pages",
+    "list_servers",
     "remove_page",
+    "remove_server",
     "search_components",
     "set_page",
     "show_page",
@@ -112,33 +118,19 @@ test("mcp adds, stores and removes pages", async () => {
   expect(await failed("set_page", { page: "a/b", mdx: "# x" })).toBe(true);
   expect(await failed("set_page", { page: "x", path: "/x.mdx" })).toBe(true);
 
-  const attached = await mcp.call("set_page", {
-    page: "d",
-    mdx: "# d\n",
-    attach: {
-      db: "ws://127.0.0.1:1/ws",
-      foo: { path: "n6k://127.0.0.1:2", catalog: "bar" },
-    },
-  });
+  await Bun.write(
+    configFile(dir),
+    "servers:\n  one:\n    url: ws://127.0.0.1:1/ws\naliases:\n  db:\n    server: one\n    catalog: memory\n",
+  );
+  const attached = await mcp.call("set_page", { page: "d", mdx: "# d\n" });
   expect(attached.isError).toBe(false);
-  const front = readFileSync(path.join(pagesDir(dir), "d.mdx"), "utf8");
-  expect(front).toMatch(/^---\nattach:/);
-  expect(front).toContain("ws://127.0.0.1:1/ws");
   const dEntry = await entry(attached.text);
-  expect(dEntry).toContain('aliases: ["db","foo"]');
+  expect(dEntry).toContain('aliases: ["db"]');
   expect(dEntry).not.toContain("ws://127.0.0.1");
   expect(
     await failed("set_page", {
       page: "e",
       mdx: "---\nattach:\n  db: ws://x/ws\n---\n# e\n",
-      attach: { db: "ws://y/ws" },
-    }),
-  ).toBe(true);
-  expect(
-    await failed("set_page", {
-      page: "e",
-      mdx: "# e",
-      attach: { db: "http://x" },
     }),
   ).toBe(true);
 

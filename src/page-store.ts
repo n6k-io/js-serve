@@ -1,17 +1,10 @@
 import path from "node:path";
-import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
-import { parseAttachUrls } from "@n6k.io/build/pipeline";
-import { DataArgError, resolveData } from "./data-args";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { FAVICON, sourceUrl } from "./files-route";
 import { PagesError, name } from "./pages";
 import { DEFAULT_LAYOUT, PAGES_DIR } from "./paths";
 import type { ServedPage, Site } from "./server";
 import type { RootProps } from "./vite-plugin";
-
-export type Attach = Record<
-  string,
-  string | { path: string; catalog?: string }
->;
 
 const FRONTMATTER = /^---\s*\n([\s\S]*?)---\s*\n/;
 
@@ -26,60 +19,25 @@ function listing(pages: string[]): string {
 </html>`;
 }
 
-export function withAttach(mdx: string, attach: Attach | undefined): string {
-  if (attach === undefined) return mdx;
-  const match = FRONTMATTER.exec(mdx);
-  const parsed: unknown = match ? Bun.YAML.parse(match[1]!) : {};
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
-    throw new PagesError("frontmatter must be a mapping");
-  if ("attach" in parsed)
-    throw new PagesError(
-      "pass attach as the argument or in frontmatter, not both",
-    );
-  const front = Bun.YAML.stringify({ ...parsed, attach }, null, 2);
-  const body = match ? mdx.slice(match[0].length) : mdx;
-  return `---\n${front.trimEnd()}\n---\n${body}`;
-}
-
-const SERVER_URL = /^(?:wss?|n6ks?):\/\//;
-
-// `attach:` may also name local paths for `n6k-serve page`; a stored page has none to resolve.
-function checkAttach(content: string): void {
+// MCP pages read the page server's global aliases; `attach:` belongs to `n6k-serve page`.
+function checkNoAttach(content: string): void {
   const match = FRONTMATTER.exec(content);
   if (!match) return;
   const parsed: unknown = Bun.YAML.parse(match[1]!);
-  if (typeof parsed !== "object" || parsed === null || !("attach" in parsed))
-    return;
-  const { attach } = parsed;
-  if (typeof attach !== "object" || attach === null)
-    throw new PagesError("attach must map alias -> URL or { path, catalog }");
-  for (const [alias, value] of Object.entries(attach)) {
-    const target: unknown =
-      typeof value === "object" && value !== null && "path" in value
-        ? value.path
-        : value;
-    if (typeof target !== "string" || !SERVER_URL.test(target))
-      throw new PagesError(
-        `attach ${alias}: ${JSON.stringify(target)} is not an n6k(s):// or ws(s):// URL`,
-      );
-  }
+  if (typeof parsed === "object" && parsed !== null && "attach" in parsed)
+    throw new PagesError(
+      "pages have no attach: frontmatter; attach catalogs with the attach tool and use their aliases",
+    );
 }
 
-function rootPropsOf(file: string): RootProps {
-  const sources = resolveData(parseAttachUrls(readFileSync(file, "utf8")), []);
-  const entries = Object.entries(sources);
-  return {
-    data: Object.fromEntries(entries.map(([a, s]) => [a, s.url])),
-    tokens: Object.fromEntries(entries.map(([a, s]) => [a, s.token])),
-    catalogs: Object.fromEntries(entries.map(([a, s]) => [a, s.catalog])),
-  };
-}
-
-// Pages are `<page>.mdx` files in PAGES_DIR; data sources come from their `attach:` frontmatter.
+// Pages are `<page>.mdx` files in PAGES_DIR.
 export class PageStore implements Site {
   private readonly entries = new Map<string, ServedPage>();
 
-  constructor(private readonly onChange: (key: string) => void) {
+  constructor(
+    private readonly onChange: (key: string) => void,
+    private readonly sources: () => RootProps,
+  ) {
     mkdirSync(PAGES_DIR, { recursive: true });
     for (const file of readdirSync(PAGES_DIR))
       if (file.endsWith(".mdx")) this.load(path.basename(file, ".mdx"));
@@ -109,25 +67,16 @@ export class PageStore implements Site {
       file,
       layout: DEFAULT_LAYOUT,
       layoutProps: { page, source: sourceUrl(page) },
-      rootProps: () => rootPropsOf(file),
+      rootProps: this.sources,
     };
     this.entries.set(page, served);
     return served;
   }
 
-  async set(page: string, mdx: string, attach?: Attach): Promise<ServedPage> {
+  async set(page: string, content: string): Promise<ServedPage> {
     name(page, "page");
-    const content = withAttach(mdx, attach);
+    checkNoAttach(content);
     const file = path.join(PAGES_DIR, `${page}.mdx`);
-    try {
-      checkAttach(content);
-      resolveData(parseAttachUrls(content), []);
-    } catch (err) {
-      if (err instanceof PagesError) throw err;
-      if (err instanceof DataArgError) throw new PagesError(err.message);
-      if (err instanceof Error) throw new PagesError(`attach: ${err.message}`);
-      throw err;
-    }
     const existed = this.entries.has(page);
     await Bun.write(file, content);
     const served = this.entries.get(page) ?? this.load(page);

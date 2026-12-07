@@ -65,6 +65,10 @@ export type ServeOptions = {
     params: URLSearchParams,
   ) => Promise<{ user: string; returnTo?: string }>;
   logout?: () => Promise<void>;
+  // Replaces the per-page databases built from each page's sources.
+  data?: ServerData;
+  // The page server's data config; the default is mcpConfigFile().
+  config?: string;
   // Runs before every other route; true when it answered the request.
   control?: (
     req: IncomingMessage,
@@ -146,7 +150,7 @@ export async function startServer(
   site: Site,
   options: ServeOptions,
 ): Promise<Server> {
-  const data = serverData(options.token);
+  const data = options.data ?? serverData(options.token);
   const vite = await createServer({
     root: SERVE_ROOT,
     cacheDir: process.env.N6K_VITE_CACHE_DIR,

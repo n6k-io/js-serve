@@ -1,11 +1,12 @@
 export const INSTRUCTIONS = `n6k-serve renders MDX pages with live data.
 
 Pages
-- set_page(page, mdx, attach?) adds or replaces a page; its description says how the user sees it. Pages persist across restarts.
+- set_page(page, mdx) adds or replaces a page; its description says how the user sees it. Pages persist across restarts.
 - Every @n6k.io/ui component and control is in scope without imports. Find them with search_components and read props with describe_component.
 
 Data
-- A page declares its data sources in set_page's \`attach\` (or the same \`attach:\` map in its frontmatter): alias -> n6k(s)://host[:port] or ws(s)://… URL, or { path, catalog } where path is a URL or local path (catalog defaults to the alias). Several aliases can point at one server. Reference tables as \`alias.table\`.
+- Data comes from n6k servers in a shared config: list_servers, add_server and remove_server manage them; list_catalogs lists what each serves.
+- attach(server, catalog, alias?) makes a catalog readable under an alias (default: the catalog name). Every page reads every alias; reference tables as \`alias.schema.table\`.
 - Components read data via props such as \`data\` (a relation), \`value\` (a measure expression, e.g. \`sum(amount)\`) or \`query\` (full SQL).
 
 Controls

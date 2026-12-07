@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
-import { mcpPagesDir, mcpStateDir } from "./paths";
+import { mcpConfigFile, mcpPagesDir, mcpStateDir } from "./paths";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
 
@@ -41,6 +41,7 @@ export const lockFile = (home: string) =>
 export const logFile = (home: string) =>
   path.join(mcpStateDir({ HOME: home }), "server.log");
 export const pagesDir = (home: string) => mcpPagesDir({ HOME: home });
+export const configFile = (home: string) => mcpConfigFile({ HOME: home });
 
 export function pageServerPid(home: string): number | undefined {
   try {

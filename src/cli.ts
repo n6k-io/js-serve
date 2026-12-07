@@ -36,6 +36,7 @@ type ServerFlags = {
   host: string;
   origin: string[];
   ssr: boolean;
+  config?: string;
 };
 type DataFlags = { data: string[] };
 
@@ -62,7 +63,11 @@ function withPageServerFlags(cmd: Command): Command {
       String(PAGE_SERVER.port),
     )
     .option("--host <host>", "host for the page server", PAGE_SERVER.hostname)
-    .option("--no-ssr", "serve pages without server rendering");
+    .option("--no-ssr", "serve pages without server rendering")
+    .option(
+      "--config <file>",
+      "data servers and aliases (default: $XDG_CONFIG_HOME/n6k/mcp/servers.yaml)",
+    );
 }
 
 function withDataFlags(cmd: Command): Command {
@@ -83,6 +88,7 @@ function serveOptions(flags: ServerFlags): ServeOptions {
     port,
     origins: flags.origin,
     ssr: flags.ssr,
+    ...(flags.config !== undefined && { config: path.resolve(flags.config) }),
   };
 }
 

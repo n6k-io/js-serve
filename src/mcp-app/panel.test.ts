@@ -180,10 +180,20 @@ test.skipIf(!N6KD)(
   async () => {
     const mcp = started();
     await mcp.init(MCP_APPS);
+    const added = await mcp.call("add_server", {
+      name: "gw",
+      url: `ws://127.0.0.1:${PORT}/ws`,
+    });
+    expect(added.text).toContain("connected gw");
+    const aliased = await mcp.call("attach", {
+      server: "gw",
+      catalog: "memory",
+      alias: "db",
+    });
+    expect(aliased.text).toContain("db.main.big: id BIGINT, pad VARCHAR");
     const attached = await mcp.call("set_page", {
       page: "big",
       mdx: "# Big\n",
-      attach: { db: { path: `ws://127.0.0.1:${PORT}/ws`, catalog: "memory" } },
     });
     expect(attached.isError).toBe(false);
     const listed = await mcp.call("list_pages");
