@@ -10,6 +10,12 @@ import {
   type LockInfo,
 } from "./page-lock";
 import { PagesError } from "./pages";
+import type { WireListing } from "./mcp-remote";
+import type {
+  CallToolResult,
+  GetPromptResult,
+  ReadResourceResult,
+} from "@modelcontextprotocol/client";
 import { SRC_DIR, STATE_DIR } from "./paths";
 import { VIEW_KEY_HEADER } from "./query-wire";
 import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
@@ -170,6 +176,61 @@ export class PageServerClient {
       method: "POST",
       body: JSON.stringify({ server, catalog, alias }),
     });
+  }
+
+  query(sql: string): Promise<string> {
+    return this.call("data/query", {
+      method: "POST",
+      body: JSON.stringify({ sql }),
+    });
+  }
+
+  execute(sql: string): Promise<string> {
+    return this.call("data/execute", {
+      method: "POST",
+      body: JSON.stringify({ sql }),
+    });
+  }
+
+  async remoteListing(): Promise<WireListing> {
+    const listing: WireListing = JSON.parse(await this.call("data/remote"));
+    return listing;
+  }
+
+  async remoteTool(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<CallToolResult> {
+    const result: CallToolResult = JSON.parse(
+      await this.call("data/remote/tool", {
+        method: "POST",
+        body: JSON.stringify({ name, arguments: args }),
+      }),
+    );
+    return result;
+  }
+
+  async remotePrompt(
+    name: string,
+    args: Record<string, string> | undefined,
+  ): Promise<GetPromptResult> {
+    const result: GetPromptResult = JSON.parse(
+      await this.call("data/remote/prompt", {
+        method: "POST",
+        body: JSON.stringify({ name, arguments: args }),
+      }),
+    );
+    return result;
+  }
+
+  async remoteResource(uri: string): Promise<ReadResourceResult> {
+    const result: ReadResourceResult = JSON.parse(
+      await this.call("data/remote/resource", {
+        method: "POST",
+        body: JSON.stringify({ uri }),
+      }),
+    );
+    return result;
   }
 
   removePage(page: string): Promise<string> {

@@ -1,5 +1,11 @@
 import path from "node:path";
-import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
 
 export type ServerEntry = { url: string };
 export type AliasEntry = { server: string; catalog: string };
@@ -103,4 +109,40 @@ export async function saveConfig(
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   await Bun.write(file, Bun.YAML.stringify(config, null, 2));
   chmodSync(file, 0o600);
+}
+
+// The config, read again whenever the file changes so hand edits apply.
+export class ConfigFile {
+  private loaded: McpConfig | undefined;
+  private loadedAt: number | undefined;
+
+  constructor(readonly file: string) {}
+
+  private mtime(): number | undefined {
+    try {
+      return statSync(this.file).mtimeMs;
+    } catch {
+      return undefined;
+    }
+  }
+
+  get(): McpConfig {
+    const at = this.mtime();
+    if (!this.loaded || at !== this.loadedAt) {
+      this.loaded = loadConfig(this.file);
+      this.loadedAt = at;
+    }
+    return this.loaded;
+  }
+
+  // Seen by get() until the file changes; for a change not yet saved.
+  hold(config: McpConfig): void {
+    this.loaded = config;
+  }
+
+  async save(config: McpConfig): Promise<void> {
+    await saveConfig(this.file, config);
+    this.loaded = config;
+    this.loadedAt = this.mtime();
+  }
 }

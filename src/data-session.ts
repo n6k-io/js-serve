@@ -1,168 +1,15 @@
-import { serverN6k } from "@n6k.io/db";
-import { statSync } from "node:fs";
-import {
-  DataConnections,
-  DataError,
-  RESERVED,
-  type Created,
-  type LoginHooks,
-} from "./data-connections";
-import { describeFunctions, describeTables } from "./data-describe";
-import {
-  checkName,
-  extensionUrl,
-  loadConfig,
-  saveConfig,
-  type McpConfig,
-} from "./mcp-config";
-import {
-  messageOf,
-  sql,
-  type Engine,
-  type Lookup,
-  type Native,
-  type ServerData,
-} from "./ssr-data";
-import type { RootProps } from "./vite-plugin";
+import { RESERVED } from "./data-connections";
+import { DataCore, DataError } from "./data-core";
+import { csv, describeFunctions, describeTables } from "./data-describe";
+import { checkName, extensionUrl, type McpConfig } from "./mcp-config";
+import { messageOf, sql } from "./ssr-data";
 
-export { DataError } from "./data-connections";
+export { DataError, sessionData } from "./data-core";
 
-const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-// The page server's one DuckDB: every page and the MCP data tools read through it,
-// by the aliases in the config.
-export class DataSession {
-  private loaded: McpConfig | undefined;
-  private loadedAt: number | undefined;
-  private readonly attached = new Set<string>();
-  private queue: Promise<unknown> = Promise.resolve();
-  private readonly conns: DataConnections;
-
-  constructor(
-    readonly file: string,
-    private readonly native: () => Promise<Native | string>,
-    logins?: LoginHooks,
-  ) {
-    this.conns = new DataConnections(native, logins, () =>
-      this.attached.clear(),
-    );
-  }
-
-  private serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(work, work);
-    this.queue = next.catch(() => {});
-    return next;
-  }
-
-  private mtime(): number | undefined {
-    try {
-      return statSync(this.file).mtimeMs;
-    } catch {
-      return undefined;
-    }
-  }
-
-  // Read again whenever the file changes, so hand edits apply.
-  private config(): McpConfig {
-    const at = this.mtime();
-    if (!this.loaded || at !== this.loadedAt) {
-      this.loaded = loadConfig(this.file);
-      this.loadedAt = at;
-    }
-    return this.loaded;
-  }
-
-  private async save(config: McpConfig): Promise<void> {
-    await saveConfig(this.file, config);
-    this.loaded = config;
-    this.loadedAt = this.mtime();
-  }
-
-  // Pages read through these; undefined config errors leave pages without data.
-  sources(): RootProps {
-    let config: McpConfig;
-    try {
-      config = this.config();
-    } catch {
-      return { data: {}, tokens: {} };
-    }
-    const entries = Object.entries(config.aliases);
-    return {
-      data: Object.fromEntries(
-        entries.map(([a, { server }]) => [a, config.servers[server]!.url]),
-      ),
-      tokens: {},
-      catalogs: Object.fromEntries(
-        entries.map(([a, { catalog }]) => [a, catalog]),
-      ),
-    };
-  }
-
-  private connect(name: string): Promise<string> {
-    return this.conns.connect(name, this.server(name));
-  }
-
-  private server(name: string): string {
-    const entry = this.config().servers[name];
-    if (!entry) throw new DataError(`no server named ${JSON.stringify(name)}`);
-    return entry.url;
-  }
-
-  private async attachAlias(alias: string): Promise<string> {
-    const { server, catalog } = this.config().aliases[alias]!;
-    const id = await this.connect(server);
-    const statement = `ATTACH '' AS ${ident(alias)} (TYPE n6k, CONNECTION ${sql(id)}, CATALOG ${sql(catalog)})`;
-    try {
-      await this.conns.run(statement);
-    } catch (err) {
-      throw new DataError(`\`${statement}\` failed: ${messageOf(err)}`);
-    }
-    this.attached.add(alias);
-    return statement;
-  }
-
-  private async detachAlias(alias: string): Promise<void> {
-    if (!this.attached.delete(alias)) return;
-    await this.conns.run(`DETACH DATABASE IF EXISTS ${ident(alias)}`);
-  }
-
-  // Attaches what is configured but not yet attached; an alias that fails is left out.
-  engine(): Promise<Lookup> {
-    return this.serial(async () => {
-      const failures: Record<string, string> = {};
-      let config: McpConfig;
-      try {
-        config = this.config();
-      } catch (err) {
-        return { engine: undefined, failures, skipped: messageOf(err) };
-      }
-      const aliases = Object.keys(config.aliases);
-      if (aliases.length === 0) return { engine: undefined, failures };
-      const n = await this.native();
-      if (typeof n === "string")
-        return { engine: undefined, failures, skipped: n };
-      // A second pass re-attaches what a reopen during the first one dropped.
-      for (let pass = 0; pass < 2; pass++)
-        for (const alias of aliases) {
-          if (this.attached.has(alias) || Object.hasOwn(failures, alias))
-            continue;
-          try {
-            await this.attachAlias(alias);
-          } catch (err) {
-            failures[alias] = messageOf(err);
-          }
-        }
-      let created: Created;
-      try {
-        created = await this.conns.db();
-      } catch (err) {
-        return { engine: undefined, failures, skipped: messageOf(err) };
-      }
-      const engine: Engine = serverN6k(n.toWasmShape(created.conn), aliases);
-      return { engine, failures };
-    });
-  }
-
+// The MCP data tools, as text for the agent.
+export class DataSession extends DataCore {
   listServers(): Promise<string> {
     return this.serial(async () => {
       const config = this.config();
@@ -177,8 +24,9 @@ export class DataSession {
           .filter(([, a]) => a.server === name)
           .map(([alias]) => alias)
           .toSorted();
+        const tools = this.remotes.tools(name).length;
         lines.push(
-          `${name}: ${config.servers[name]!.url}, ${state}, attached: ${aliases.join(", ") || "none"}`,
+          `${name}: ${config.servers[name]!.url}, ${state}, ${plural(tools, "tool")}, attached: ${aliases.join(", ") || "none"}`,
         );
       }
       return lines.join("\n");
@@ -203,15 +51,20 @@ export class DataSession {
         ...config,
         servers: { ...config.servers, [name]: { url } },
       };
-      this.loaded = next;
+      this.configFile.hold(next);
       try {
         await this.connect(name);
       } catch (err) {
-        this.loaded = config;
+        this.configFile.hold(config);
         throw err;
       }
       await this.save(next);
-      return `connected ${name} to ${url}. Next: list_catalogs with server ${JSON.stringify(name)}, then attach a catalog to query it. Saved to ${this.file}.`;
+      const served = this.remotes.tools(name);
+      const also =
+        served.length > 0
+          ? `; also serves ${plural(served.length, "MCP tool")}: ${served.join(", ")}`
+          : "";
+      return `connected ${name} to ${url}${also}. Next: list_catalogs with server ${JSON.stringify(name)}, then attach a catalog to query it. Saved to ${this.file}.`;
     });
   }
 
@@ -224,6 +77,7 @@ export class DataSession {
         .filter(([, a]) => a.server === name)
         .map(([alias]) => alias);
       for (const alias of aliases) await this.detachAlias(alias);
+      this.remotes.close(name);
       await this.conns.disconnect(name);
       const servers = { ...config.servers };
       delete servers[name];
@@ -250,15 +104,23 @@ export class DataSession {
       if (server !== undefined) {
         this.server(server);
         const names = await this.catalogsOf(server);
-        return names.length === 0
-          ? `${server} serves no catalogs`
-          : names.join("\n");
+        if (names.length === 0) return `${server} serves no catalogs`;
+        const lines: string[] = [];
+        for (const catalog of names)
+          lines.push(await this.remotes.catalogLine(server, catalog, catalog));
+        return lines.join("\n");
       }
       const lines: string[] = [];
       for (const name of Object.keys(this.config().servers).toSorted()) {
         try {
           for (const catalog of await this.catalogsOf(name))
-            lines.push(`${name}.${catalog}`);
+            lines.push(
+              await this.remotes.catalogLine(
+                name,
+                `${name}.${catalog}`,
+                catalog,
+              ),
+            );
         } catch (err) {
           throw new DataError(`${name}: ${messageOf(err)}`);
         }
@@ -288,33 +150,43 @@ export class DataSession {
         ...config,
         aliases: { ...config.aliases, [alias]: { server, catalog } },
       };
-      this.loaded = next;
+      this.configFile.hold(next);
       let statement: string;
       try {
         statement = await this.attachAlias(alias);
       } catch (err) {
-        this.loaded = config;
+        this.configFile.hold(config);
         throw err;
       }
       await this.save(next);
+      const docs = await this.remotes.get(server)?.catalog(server, catalog);
       const rows = (query: string) => this.conns.rows(query);
-      const tables = await describeTables(rows, alias);
+      const tables = await describeTables(rows, alias, catalog, docs?.docs);
       const functions = await describeFunctions(rows, alias);
-      let text = `ran \`${statement}\` successfully\n\n${tables}`;
+      let text = `ran \`${statement}\` successfully\n\n`;
+      if (docs?.docs.description) text += `${docs.docs.description}\n\n`;
+      text += tables;
       if (functions !== "") text += `\n\nfunctions:\n${functions}`;
+      if (docs) text += `\n\nfull hints and examples: ${docs.uri}`;
       return text;
     });
   }
 
-  stop(): void {
-    this.conns.stop();
+  // Attached tables read on their server; everything else runs in the local scratch database.
+  query(statement: string): Promise<string> {
+    return this.serial(async () => {
+      await this.attachAll();
+      const { conn } = await this.conns.db();
+      return csv(await conn.runAndReadAll(statement));
+    });
   }
-}
 
-export function sessionData(session: DataSession): ServerData {
-  return {
-    engineFor: () => session.engine(),
-    forget: () => {},
-    stop: () => session.stop(),
-  };
+  execute(statement: string): Promise<string> {
+    return this.serial(async () => {
+      await this.attachAll();
+      const { conn } = await this.conns.db();
+      const result = await conn.run(statement);
+      return `ran \`${statement}\` successfully, ${plural(result.rowsChanged, "row")} affected`;
+    });
+  }
 }

@@ -98,7 +98,9 @@ test.skipIf(!N6KD)(
     const taken = await mcp.call("attach", { server: "gw", catalog: "memory" });
     expect(taken.text).toContain('alias "memory" is already attached from gw');
     const listed = await mcp.call("list_servers");
-    expect(listed.text).toBe(`gw: ${URL_WS}, connected, attached: memory`);
+    expect(listed.text).toBe(
+      `gw: ${URL_WS}, connected, 1 tool, attached: memory`,
+    );
     expect(await Bun.file(configFile(dir)).text()).toContain("catalog: memory");
 
     const page = await mcp.call("set_page", { page: "p", mdx: "# p\n" });

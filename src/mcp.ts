@@ -4,6 +4,7 @@ import { z } from "zod";
 import { describeComponent, searchComponents } from "./component-docs";
 import { PANEL_META, hasPanel, registerPanel, shown } from "./mcp-app/register";
 import { INSTRUCTIONS } from "./mcp-instructions";
+import { registerData } from "./mcp-data";
 import type { PageServerClient } from "./page-server-client";
 
 const SET_PAGE =
@@ -20,79 +21,6 @@ function text(value: unknown) {
   };
 }
 
-function registerData(mcp: McpServer, pages: PageServerClient): void {
-  mcp.registerTool(
-    "list_servers",
-    {
-      description:
-        "List the n6k servers in the config, one per line: name, url, whether it is connected, and the aliases attached from it.",
-    },
-    async () => text(await pages.listServers()),
-  );
-
-  mcp.registerTool(
-    "add_server",
-    {
-      description:
-        "Connect an n6k server under a name and save it to the config. Needs a login for its host:port.",
-      inputSchema: z.object({
-        name: z.string().describe("name for the server"),
-        url: z
-          .string()
-          .describe("the server's WebSocket endpoint, as ws://host:port/ws"),
-      }),
-    },
-    async ({ name, url }) => text(await pages.addServer(name, url)),
-  );
-
-  mcp.registerTool(
-    "remove_server",
-    {
-      description:
-        "Disconnect a server, detach its aliases and remove both from the config. Pages that read those aliases lose their data.",
-      inputSchema: z.object({
-        name: z.string().describe("server name from list_servers"),
-      }),
-    },
-    async ({ name }) => text(await pages.removeServer(name)),
-  );
-
-  mcp.registerTool(
-    "list_catalogs",
-    {
-      description:
-        "List the catalogs a server serves, one name per line; with no server, every server's as server.catalog. Attach one to query it.",
-      inputSchema: z.object({
-        server: z
-          .string()
-          .optional()
-          .describe(
-            "server name from list_servers; omitted lists every server's",
-          ),
-      }),
-    },
-    async ({ server }) => text(await pages.listCatalogs(server)),
-  );
-
-  mcp.registerTool(
-    "attach",
-    {
-      description:
-        "Attach a server's catalog under an alias and save it to the config; pages read it by that alias. Returns the ATTACH statement run, then under tables: every table the server grants, one per line as alias.schema.table: column TYPE, ..., and under functions: every function it serves, one per line as alias.schema.function(param TYPE, ...): kind. Query those tables and call those functions by that full name.",
-      inputSchema: z.object({
-        server: z.string().describe("server name from list_servers"),
-        catalog: z.string().describe("catalog name from list_catalogs"),
-        alias: z
-          .string()
-          .optional()
-          .describe("name for the catalog; defaults to the catalog name"),
-      }),
-    },
-    async ({ server, catalog, alias }) =>
-      text(await pages.attach(server, catalog, alias)),
-  );
-}
-
 export function startMcp(
   pages: PageServerClient,
   version: string,
@@ -100,7 +28,10 @@ export function startMcp(
 ): void {
   const mcp = new McpServer(
     { name: "n6k-serve", version },
-    { capabilities: { tools: {}, resources: {} }, instructions: INSTRUCTIONS },
+    {
+      capabilities: { tools: {}, resources: {}, prompts: {} },
+      instructions: INSTRUCTIONS,
+    },
   );
 
   mcp.registerTool(
@@ -176,10 +107,10 @@ export function startMcp(
     async ({ page }) => text(await pages.removePage(page)),
   );
 
-  registerData(mcp, pages);
+  const sync = registerData(mcp, pages);
 
   const transport = new StdioServerTransport();
   // eslint-disable-next-line unicorn/prefer-add-event-listener -- Transport has no addEventListener
   transport.onclose = onClose;
-  void mcp.connect(transport);
+  void mcp.connect(transport).then(sync);
 }

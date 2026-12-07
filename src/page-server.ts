@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { dataRoutes } from "./data-routes";
 import { DataSession, sessionData } from "./data-session";
 import { mcpConfigFile } from "./paths";
 import { PageStore } from "./page-store";
@@ -18,8 +19,6 @@ import {
 } from "./server";
 
 type SetBody = { mdx: string };
-type ServerBody = { name: string; url: string };
-type AttachBody = { server: string; catalog: string; alias?: string };
 
 const json = { "Content-Type": "application/json" };
 
@@ -60,6 +59,7 @@ export async function runPageServer(
           ? logins.start(url, redirectUri())
           : undefined,
     },
+    version,
   );
   const site = new PageStore(
     (key) => reloadPage(server, key),
@@ -130,42 +130,7 @@ export async function runPageServer(
     }
   };
 
-  const dataRoute = async (
-    route: string,
-    req: IncomingMessage,
-    res: ServerResponse,
-    url: URL,
-  ) => {
-    try {
-      let reply: string;
-      if (route === "servers" && req.method === "GET")
-        reply = await session.listServers();
-      else if (route === "servers" && req.method === "POST") {
-        const { name, url: wsUrl }: ServerBody = JSON.parse(
-          await readBody(req),
-        );
-        reply = await session.addServer(name, wsUrl);
-      } else if (route.startsWith("servers/") && req.method === "DELETE") {
-        reply = await session.removeServer(decodeURIComponent(route.slice(8)));
-        reloadAll();
-      } else if (route === "catalogs" && req.method === "GET")
-        reply = await session.listCatalogs(
-          url.searchParams.get("server") ?? undefined,
-        );
-      else if (route === "attach" && req.method === "POST") {
-        const {
-          server: name,
-          catalog,
-          alias,
-        }: AttachBody = JSON.parse(await readBody(req));
-        reply = await session.attach(name, catalog, alias);
-        reloadAll();
-      } else return send(res, 404, `no data route ${req.method} ${route}`);
-      send(res, 200, reply);
-    } catch (err) {
-      send(res, 400, messageOf(err));
-    }
-  };
+  const dataRoute = dataRoutes(session, reloadAll);
 
   const pages = () =>
     JSON.stringify(site.list().map((page) => ({ page, url: urlOf(page) })));

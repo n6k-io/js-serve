@@ -1,10 +1,39 @@
+import type { DuckDBResultReader } from "@duckdb/node-api";
+import type { Catalog } from "./remote-mcp";
 import { sql } from "./ssr-data";
 
 type Query = (sql: string) => Promise<Record<string, unknown>[]>;
 
+function csvField(value: string): string {
+  return /[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+}
+
+// A header line, NULL written as NULL, then the row count.
+export function csv(reader: DuckDBResultReader): string {
+  const lines = [
+    reader
+      .columnNames()
+      .map((c) => csvField(c))
+      .join(","),
+  ];
+  const rows = reader.getRows();
+  for (const row of rows)
+    lines.push(
+      row.map((v) => (v === null ? "NULL" : csvField(String(v)))).join(","),
+    );
+  return `${lines.join("\n")}\n(${rows.length} row${rows.length === 1 ? "" : "s"})`;
+}
+
+// A table's docs under its perms.yml key, schema.table or catalog.schema.table.
+function tableDocs(docs: Catalog | undefined, catalog: string, key: string) {
+  return docs?.tables?.[key] ?? docs?.tables?.[`${catalog}.${key}`];
+}
+
 export async function describeTables(
   query: Query,
   alias: string,
+  catalog: string,
+  docs?: Catalog,
 ): Promise<string> {
   const rows = await query(
     `SELECT c.schema_name, c.table_name, c.column_name, c.data_type, coalesce(t.comment, '') AS table_comment, coalesce(c.comment, '') AS column_comment
@@ -17,15 +46,24 @@ export async function describeTables(
     { columns: string[]; comment: string; notes: string[] }
   >();
   for (const r of rows) {
-    const name = `${alias}.${String(r.schema_name)}.${String(r.table_name)}`;
+    const key = `${String(r.schema_name)}.${String(r.table_name)}`;
+    const name = `${alias}.${key}`;
+    const notes = tableDocs(docs, catalog, key);
     let table = tables.get(name);
     if (!table) {
-      table = { columns: [], comment: String(r.table_comment), notes: [] };
+      table = {
+        columns: [],
+        comment: notes?.description || String(r.table_comment),
+        notes: Object.entries(notes?.columns ?? {}).map(
+          ([column, note]) => `${column}: ${note}`,
+        ),
+      };
       tables.set(name, table);
     }
-    table.columns.push(`${String(r.column_name)} ${String(r.data_type)}`);
-    if (r.column_comment)
-      table.notes.push(`${String(r.column_name)}: ${String(r.column_comment)}`);
+    const column = String(r.column_name);
+    table.columns.push(`${column} ${String(r.data_type)}`);
+    if (r.column_comment && !notes?.columns?.[column])
+      table.notes.push(`${column}: ${String(r.column_comment)}`);
   }
   const lines = [...tables].map(([name, t]) =>
     [
