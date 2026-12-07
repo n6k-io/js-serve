@@ -3,7 +3,9 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
 import {
   GRACE_MS,
+  lockFile,
   pageServerPid,
+  pagesDir,
   spawnMcp,
   stopPageServer,
   tempHome,
@@ -98,7 +100,7 @@ test("mcp adds, stores and removes pages", async () => {
   expect(deps.length).toBeGreaterThan(0);
   for (const dep of deps) expect(await status(new URL(dep, url))).toBe(200);
   expect(await compiled(url)).toContain("one");
-  const stored = path.join(dir, ".n6k", "pages", "p.mdx");
+  const stored = path.join(pagesDir(dir), "p.mdx");
   expect(readFileSync(stored, "utf8")).toBe("# one");
 
   await mcp.call("set_page", { page: "p", mdx: "# two" });
@@ -119,7 +121,7 @@ test("mcp adds, stores and removes pages", async () => {
     },
   });
   expect(attached.isError).toBe(false);
-  const front = readFileSync(path.join(dir, ".n6k", "pages", "d.mdx"), "utf8");
+  const front = readFileSync(path.join(pagesDir(dir), "d.mdx"), "utf8");
   expect(front).toMatch(/^---\nattach:/);
   expect(front).toContain("ws://127.0.0.1:1/ws");
   const dEntry = await entry(attached.text);
@@ -166,9 +168,9 @@ test("every mcp process shares one page server; pages outlive it", async () => {
   const fromB = await b.call("list_pages");
   expect(JSON.parse(fromB.text)).toEqual([{ page: "shared", url: set.text }]);
 
-  const lock = JSON.parse(
-    readFileSync(path.join(dir, ".n6k-ui", "server.lock"), "utf8"),
-  ) as { url: string };
+  const lock = JSON.parse(readFileSync(lockFile(dir), "utf8")) as {
+    url: string;
+  };
   const control = new URL("/_n6k/control/pages", lock.url);
   expect(await status(control)).toBe(403);
 
@@ -178,7 +180,7 @@ test("every mcp process shares one page server; pages outlive it", async () => {
   b.proc.kill();
   await b.proc.exited;
   expect(await exited(pid!, GRACE_MS * 10 + 5000)).toBe(true);
-  expect(existsSync(path.join(dir, ".n6k-ui", "server.lock"))).toBe(false);
+  expect(existsSync(lockFile(dir))).toBe(false);
 
   const again = started(dir);
   await again.init();

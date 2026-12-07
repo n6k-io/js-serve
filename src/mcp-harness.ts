@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { mcpPagesDir, mcpStateDir } from "./paths";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
 
@@ -27,10 +28,24 @@ export function tempHome(): string {
   return mkdtempSync(path.join(os.tmpdir(), "n6k-serve-home-"));
 }
 
+// Without the XDG_* variables, every n6k directory of the spawned process is under HOME.
+function homeEnv(home: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env))
+    if (v !== undefined && !k.startsWith("XDG_")) env[k] = v;
+  return { ...env, HOME: home };
+}
+
+export const lockFile = (home: string) =>
+  path.join(mcpStateDir({ HOME: home }), "server.lock");
+export const logFile = (home: string) =>
+  path.join(mcpStateDir({ HOME: home }), "server.log");
+export const pagesDir = (home: string) => mcpPagesDir({ HOME: home });
+
 export function pageServerPid(home: string): number | undefined {
   try {
     const lock: { pid?: number; port?: number } = JSON.parse(
-      readFileSync(path.join(home, ".n6k-ui", "server.lock"), "utf8"),
+      readFileSync(lockFile(home), "utf8"),
     );
     return lock.port === undefined ? undefined : lock.pid;
   } catch {
@@ -58,8 +73,7 @@ export function spawnMcp(
     stdout: "pipe",
     stderr: "pipe",
     env: {
-      ...process.env,
-      HOME: home,
+      ...homeEnv(home),
       N6K_UI_GRACE_MS: String(GRACE_MS),
       ...env,
     },

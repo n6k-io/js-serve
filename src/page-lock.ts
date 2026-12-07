@@ -1,9 +1,9 @@
 import path from "node:path";
 import { readFileSync } from "node:fs";
-import { UI_DIR } from "./paths";
+import { STATE_DIR } from "./paths";
 
-export const LOCK = path.join(UI_DIR, "server.lock");
-export const LOG = path.join(UI_DIR, "server.log");
+export const LOCK = path.join(STATE_DIR, "server.lock");
+export const LOG = path.join(STATE_DIR, "server.log");
 export const CONTROL_PREFIX = "/_n6k/control/";
 
 // Holds only `pid` (the starting client's) until the page server is listening.

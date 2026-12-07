@@ -28,8 +28,37 @@ export function servePackageDir(name: string): string {
   return path.dirname(Bun.resolveSync(`${name}/package.json`, SRC_DIR));
 }
 
-export const UI_DIR = path.join(os.homedir(), ".n6k-ui");
-export const PAGES_DIR = path.join(os.homedir(), ".n6k", "pages");
+type Env = Record<string, string | undefined>;
+
+// XDG on every OS, macOS included; the spec ignores relative values.
+function xdgBase(name: string, fallback: string, env: Env): string {
+  const dir = env[name];
+  if (dir && path.isAbsolute(dir)) return dir;
+  return path.join(env.HOME ?? os.homedir(), fallback);
+}
+
+export const configDir = (env: Env = process.env) =>
+  path.join(xdgBase("XDG_CONFIG_HOME", ".config", env), "n6k");
+export const dataDir = (env: Env = process.env) =>
+  path.join(xdgBase("XDG_DATA_HOME", path.join(".local", "share"), env), "n6k");
+export const stateDir = (env: Env = process.env) =>
+  path.join(
+    xdgBase("XDG_STATE_HOME", path.join(".local", "state"), env),
+    "n6k",
+  );
+export const cacheDir = (env: Env = process.env) =>
+  path.join(xdgBase("XDG_CACHE_HOME", ".cache", env), "n6k");
+
+export const mcpConfigFile = (env: Env = process.env) =>
+  path.join(configDir(env), "mcp", "servers.yaml");
+export const mcpStateDir = (env: Env = process.env) =>
+  path.join(stateDir(env), "mcp");
+export const mcpPagesDir = (env: Env = process.env) =>
+  path.join(dataDir(env), "mcp", "pages");
+
+export const STATE_DIR = mcpStateDir();
+export const PAGES_DIR = mcpPagesDir();
+export const EXTENSION_DIR = path.join(cacheDir(), "duckdb");
 
 export const DEFAULT_LAYOUT = path.join(SRC_DIR, "layouts", "default.tsx");
 export const BARE_LAYOUT = path.join(SRC_DIR, "layouts", "bare.tsx");

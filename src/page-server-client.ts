@@ -11,7 +11,7 @@ import {
   type LockInfo,
 } from "./page-lock";
 import { PagesError } from "./pages";
-import { SRC_DIR, UI_DIR } from "./paths";
+import { SRC_DIR, STATE_DIR } from "./paths";
 import { VIEW_KEY_HEADER } from "./query-wire";
 import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
 import type { ServeOptions } from "./server";
@@ -59,7 +59,7 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
 export async function findOrStartServer(
   options: ServeOptions,
 ): Promise<Running> {
-  mkdirSync(UI_DIR, { recursive: true });
+  mkdirSync(STATE_DIR, { recursive: true });
   const deadline = Date.now() + START_TIMEOUT_MS;
   let started: ReturnType<typeof spawn> | undefined;
   while (Date.now() < deadline) {

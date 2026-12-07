@@ -1,7 +1,6 @@
-import os from "node:os";
-import path from "node:path";
 import { serverN6k } from "@n6k.io/db";
 import type { Connect, MetadataFns } from "@n6k.io/ui/duckdb";
+import { EXTENSION_DIR } from "./paths";
 import type { RootProps } from "./vite-plugin";
 
 export type Engine = { connect: Connect; metadataFns: MetadataFns };
@@ -45,7 +44,6 @@ export const DATA_TIMEOUT_MS = 10_000;
 const REPO =
   process.env.N6K_EXTENSION_REPO ??
   "https://storage.googleapis.com/n6k-duckdb-release";
-const EXTENSION_DIR = path.join(os.homedir(), ".cache", "n6k-serve", "duckdb");
 
 // Pages send any SQL here. No local files, HTTP/S3/GCS/R2/Hugging Face, extension
 // loads or setting changes; n6k connections, their redials and TEMP secrets still
