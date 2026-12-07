@@ -6,6 +6,16 @@ import { messageOf, sql } from "./ssr-data";
 
 export { DataError, sessionData } from "./data-core";
 
+export const SQL_TIMEOUT_MS = 120_000;
+
+function withRetryHint(err: unknown): unknown {
+  if (err instanceof DataError && err.message.includes("timed out"))
+    return new DataError(
+      `${err.message}; pass a larger timeout_seconds to allow longer`,
+    );
+  return err;
+}
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The MCP data tools, as text for the agent.
@@ -59,12 +69,13 @@ export class DataSession extends DataCore {
         throw err;
       }
       await this.save(next);
-      const served = this.remotes.tools(name);
-      const also =
-        served.length > 0
-          ? `; also serves ${plural(served.length, "MCP tool")}: ${served.join(", ")}`
-          : "";
-      return `connected ${name} to ${url}${also}. Next: list_catalogs with server ${JSON.stringify(name)}, then attach a catalog to query it. Saved to ${this.file}.`;
+      const lines = [
+        `Added ${name}; it is saved, so it stays across restarts.`,
+      ];
+      const who = await this.remotes.whoami(name);
+      if (who) lines.push(who);
+      lines.push(await this.catalogSummary(name));
+      return lines.join("\n");
     });
   }
 
@@ -76,6 +87,7 @@ export class DataSession extends DataCore {
       const aliases = Object.entries(config.aliases)
         .filter(([, a]) => a.server === name)
         .map(([alias]) => alias);
+      const url = config.servers[name]!.url;
       for (const alias of aliases) await this.detachAlias(alias);
       this.remotes.close(name);
       await this.conns.disconnect(name);
@@ -87,8 +99,41 @@ export class DataSession extends DataCore {
       await this.save({ servers, aliases: kept });
       const detached =
         aliases.length > 0 ? ` and its aliases ${aliases.join(", ")}` : "";
-      return `removed ${name}${detached} from ${this.file}`;
+      const { host } = new URL(url);
+      let signedOut: string;
+      try {
+        const dropped = await this.conns.logout(url);
+        signedOut =
+          dropped.length > 0
+            ? `signed out of ${host}`
+            : `no stored login for ${host}`;
+      } catch (err) {
+        signedOut = `could not sign out of ${host}: ${messageOf(err)}`;
+      }
+      return `removed ${name}${detached} from ${this.file}; ${signedOut}`;
     });
+  }
+
+  private async catalogSummary(name: string): Promise<string> {
+    const items: string[] = [];
+    let catalogs: string[];
+    try {
+      catalogs = await this.catalogsOf(name);
+      for (const catalog of catalogs) {
+        const description = await this.remotes.description(name, catalog);
+        items.push(
+          description ? `- ${catalog}: ${description}` : `- ${catalog}`,
+        );
+      }
+    } catch (err) {
+      return `Listing its catalogs failed: ${messageOf(err)}`;
+    }
+    if (catalogs.length === 0) return "It serves no catalogs.";
+    return [
+      `It serves ${plural(catalogs.length, "catalog")}:`,
+      ...items,
+      "Attach one to query it.",
+    ].join("\n");
   }
 
   private async catalogsOf(name: string): Promise<string[]> {
@@ -173,20 +218,30 @@ export class DataSession extends DataCore {
   }
 
   // Attached tables read on their server; everything else runs in the local scratch database.
-  query(statement: string): Promise<string> {
-    return this.serial(async () => {
-      await this.attachAll();
-      const { conn } = await this.conns.db();
-      return csv(await conn.runAndReadAll(statement));
-    });
+  // Each runs on a connection of its own, so a slow one holds up nothing else.
+  async query(statement: string, timeoutMs = SQL_TIMEOUT_MS): Promise<string> {
+    await this.serial(() => this.attachAll());
+    return this.conns
+      .own(timeoutMs, "the query", async (conn) =>
+        csv(await conn.runAndReadAll(statement)),
+      )
+      .catch((err: unknown) => {
+        throw withRetryHint(err);
+      });
   }
 
-  execute(statement: string): Promise<string> {
-    return this.serial(async () => {
-      await this.attachAll();
-      const { conn } = await this.conns.db();
-      const result = await conn.run(statement);
-      return `ran \`${statement}\` successfully, ${plural(result.rowsChanged, "row")} affected`;
-    });
+  async execute(
+    statement: string,
+    timeoutMs = SQL_TIMEOUT_MS,
+  ): Promise<string> {
+    await this.serial(() => this.attachAll());
+    return this.conns
+      .own(timeoutMs, "the statement", async (conn) => {
+        const result = await conn.run(statement);
+        return `ran \`${statement}\` successfully, ${plural(result.rowsChanged, "row")} affected`;
+      })
+      .catch((err: unknown) => {
+        throw withRetryHint(err);
+      });
   }
 }

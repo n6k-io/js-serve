@@ -67,6 +67,34 @@ export class DataRemotes {
     return undefined;
   }
 
+  // Who the connection is, from the server's whoami tool; undefined without one, its error if it fails.
+  async whoami(name: string): Promise<string | undefined> {
+    const remote = this.remotes.get(name);
+    const tool = `${name}_whoami`;
+    if (!remote?.listing.tools.some((t) => t.name === tool)) return undefined;
+    let who: Record<string, unknown>;
+    try {
+      const result = await remote.callTool(tool, {});
+      const [first] = Array.isArray(result.content) ? result.content : [];
+      if (first?.type !== "text") throw new Error(`${tool} returned no text`);
+      who = JSON.parse(first.text);
+    } catch (err) {
+      return `${tool} failed: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    if (who.auth === "none") return "Not signed in.";
+    if (who.auth === "api_key") return "Connected with an API key.";
+    const user = [who.preferred_username, who.email, who.sub].find(
+      (v) => typeof v === "string" && v !== "",
+    );
+    return user ? `Signed in as ${String(user)}.` : "Signed in.";
+  }
+
+  // The catalog's description from its docs, if the server serves them.
+  async description(server: string, catalog: string): Promise<string> {
+    const docs = await this.remotes.get(server)?.catalog(server, catalog);
+    return docs?.docs.description ?? "";
+  }
+
   async catalogLine(
     server: string,
     label: string,

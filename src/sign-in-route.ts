@@ -23,21 +23,25 @@ const HTML = { "Content-Type": "text/html; charset=utf-8" };
 const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
-// Undefined when the check fails or takes too long.
+// Undefined when the check fails or takes too long; both are logged.
 async function checked(
   options: ServeOptions,
   ws: string,
 ): Promise<LoginStatus | undefined> {
   const pending = options.signIn?.(ws);
   if (!pending) return undefined;
-  const timeout = new Promise<undefined>((resolve) =>
-    setTimeout(resolve, CHECK_TIMEOUT_MS, undefined),
+  const timeout = new Promise<"timeout">((resolve) =>
+    setTimeout(resolve, CHECK_TIMEOUT_MS, "timeout"),
   );
   try {
-    return await Promise.race([pending, timeout]);
-  } catch {
-    return undefined;
+    const status = await Promise.race([pending, timeout]);
+    if (status !== "timeout") return status;
+    options.log?.warn({ ws }, "sign-in check timed out");
+  } catch (err) {
+    options.log?.warn({ err, ws }, "sign-in check failed");
   }
+  // Its reads fail with the real error; the page is not held back for it.
+  return undefined;
 }
 
 // A source that cannot be reached is left to fail on its own reads; only a

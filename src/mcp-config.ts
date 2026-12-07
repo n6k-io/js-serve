@@ -1,4 +1,5 @@
 import path from "node:path";
+import { codeOf } from "./errors";
 import {
   chmodSync,
   existsSync,
@@ -121,8 +122,9 @@ export class ConfigFile {
   private mtime(): number | undefined {
     try {
       return statSync(this.file).mtimeMs;
-    } catch {
-      return undefined;
+    } catch (err) {
+      if (codeOf(err) === "ENOENT") return undefined;
+      throw err;
     }
   }
 

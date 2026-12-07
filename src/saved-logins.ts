@@ -16,6 +16,20 @@ export function loginNames(scope: string): string[] {
 
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
+export type Login =
+  | { kind: "key"; name: string; token: string }
+  | ({ kind: "refresh"; name: string } & RefreshLogin);
+
+// duckdb_secrets() gives a secret's fields as key=value pairs joined with ';'.
+function fields(secret: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of secret.split(";")) {
+    const at = pair.indexOf("=");
+    if (at > 0) out[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  return out;
+}
+
 export type RefreshLogin = {
   scope: string;
   refreshToken: string;
@@ -40,7 +54,7 @@ export class SavedLogins {
   ): Promise<T> {
     const n = await this.native();
     const db = await n.create({
-      // Unredacted, so stamp() sees a replaced refresh token; this instance runs no page SQL.
+      // Unredacted, so login() can read the tokens; this instance runs no page SQL.
       duckdbConfig: {
         secret_directory: this.dir,
         allow_unredacted_secrets: "true",
@@ -63,19 +77,40 @@ export class SavedLogins {
     });
   }
 
-  async has(scope: string): Promise<boolean> {
-    const names = new Set(await this.names());
-    return loginNames(scope).some((n) => names.has(n));
-  }
-
-  // Changes whenever a login is stored, rotated or dropped.
-  stamp(): Promise<string> {
+  // The login `n6kd auth login` would use for scope: a refresh-token login first, then an API key.
+  login(scope: string): Promise<Login | undefined> {
     return this.withDb(async (rows) => {
       const found = await rows(
         `SELECT name, secret_string ${LOGINS} ORDER BY name`,
       );
-      return Bun.hash(JSON.stringify(found)).toString(36);
+      for (const name of loginNames(scope)) {
+        const row = found.find((r) => r.name === name);
+        if (!row) continue;
+        const f = fields(String(row.secret_string));
+        if (f.type === "n6k" && f.token)
+          return { kind: "key", name, token: f.token };
+        if (
+          f.type === "n6k_refresh" &&
+          f.refresh_token &&
+          f.token_endpoint &&
+          f.client_id
+        )
+          return {
+            kind: "refresh",
+            name,
+            scope,
+            refreshToken: f.refresh_token,
+            tokenEndpoint: f.token_endpoint,
+            clientId: f.client_id,
+          };
+      }
+      return;
     });
+  }
+
+  async has(scope: string): Promise<boolean> {
+    const names = new Set(await this.names());
+    return loginNames(scope).some((n) => names.has(n));
   }
 
   async save(login: RefreshLogin): Promise<string> {

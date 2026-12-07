@@ -1,16 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DataSession } from "./data-session";
+import type { Logger } from "./log";
 import { readBody } from "./query-route";
 import { send } from "./server";
 import { messageOf } from "./ssr-data";
 
 type ServerBody = { name: string; url: string };
 type AttachBody = { server: string; catalog: string; alias?: string };
-type SqlBody = { sql: string };
+type SqlBody = { sql: string; timeout_seconds?: number };
 type NamedBody = { name: string; arguments?: Record<string, unknown> };
 type ResourceBody = { uri: string };
 
 const JSON_TYPE = { "Content-Type": "application/json" };
+
+const ms = (seconds: number | undefined) =>
+  seconds === undefined ? undefined : seconds * 1000;
 
 const body = async <T>(req: IncomingMessage): Promise<T> => {
   const parsed: T = JSON.parse(await readBody(req));
@@ -22,7 +26,11 @@ const strings = (args: Record<string, unknown> | undefined) =>
   Object.fromEntries(Object.entries(args).map(([k, v]) => [k, String(v)]));
 
 // The page server's /_n6k/control/data/* routes, which the MCP data tools call.
-export function dataRoutes(session: DataSession, changed: () => void) {
+export function dataRoutes(
+  session: DataSession,
+  changed: () => void,
+  log: Logger,
+) {
   const text = async (
     route: string,
     req: IncomingMessage,
@@ -50,12 +58,12 @@ export function dataRoutes(session: DataSession, changed: () => void) {
       return reply;
     }
     if (route === "query" && method === "POST") {
-      const { sql } = await body<SqlBody>(req);
-      return session.query(sql);
+      const { sql, timeout_seconds } = await body<SqlBody>(req);
+      return session.query(sql, ms(timeout_seconds));
     }
     if (route === "execute" && method === "POST") {
-      const { sql } = await body<SqlBody>(req);
-      return session.execute(sql);
+      const { sql, timeout_seconds } = await body<SqlBody>(req);
+      return session.execute(sql, ms(timeout_seconds));
     }
     return undefined;
   };
@@ -103,6 +111,7 @@ export function dataRoutes(session: DataSession, changed: () => void) {
         return send(res, 404, `no data route ${req.method} ${route}`);
       send(res, 200, reply);
     } catch (err) {
+      log.error({ err, route, method: req.method }, "data route failed");
       send(res, 400, messageOf(err));
     }
   };

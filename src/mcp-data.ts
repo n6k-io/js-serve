@@ -1,7 +1,19 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import type { Logger } from "./log";
 import { remoteForwarding } from "./mcp-remote";
 import type { PageServerClient } from "./page-server-client";
+
+const SQL_INPUT = z.object({
+  sql: z.string().describe("DuckDB SQL"),
+  timeout_seconds: z
+    .number()
+    .positive()
+    .optional()
+    .describe(
+      "cancel the statement after this many seconds; default 120. Raise it for a statement known to be slow",
+    ),
+});
 
 function text(value: string) {
   return { content: [{ type: "text" as const, text: value }] };
@@ -11,8 +23,9 @@ function text(value: string) {
 export function registerData(
   mcp: McpServer,
   pages: PageServerClient,
+  log: Logger,
 ): () => Promise<void> {
-  const sync = remoteForwarding(mcp, pages);
+  const sync = remoteForwarding(mcp, pages, log);
   const synced = async (reply: Promise<string>) => {
     const value = await reply;
     await sync();
@@ -95,10 +108,11 @@ export function registerData(
     {
       description:
         "Run DuckDB SQL that returns rows (SELECT, DESCRIBE, SHOW, SUMMARIZE). Returns CSV with a header line, NULL written as NULL, then the row count. Attached tables are read on their server, which applies its row policies; everything else runs in the shared local DuckDB, which keeps its state across calls and cannot read local files.",
-      inputSchema: z.object({ sql: z.string().describe("DuckDB SQL") }),
+      inputSchema: SQL_INPUT,
       annotations: { readOnlyHint: true },
     },
-    async ({ sql }) => text(await pages.query(sql)),
+    async ({ sql, timeout_seconds }) =>
+      text(await pages.query(sql, timeout_seconds)),
   );
 
   mcp.registerTool(
@@ -106,9 +120,23 @@ export function registerData(
     {
       description:
         "Run DuckDB SQL for its effect (CREATE, INSERT, UPDATE, DELETE). Returns the statement and the affected row count. Writes to attached tables go to the server, which refuses what its permissions deny; other objects are local, seen by pages too, and last until the page server restarts or reopens after a new login.",
-      inputSchema: z.object({ sql: z.string().describe("DuckDB SQL") }),
+      inputSchema: SQL_INPUT,
     },
-    async ({ sql }) => text(await pages.execute(sql)),
+    async ({ sql, timeout_seconds }) =>
+      text(await pages.execute(sql, timeout_seconds)),
+  );
+
+  mcp.registerTool(
+    "restart_server",
+    {
+      description:
+        "Restart the shared page server that serves the pages and holds the data connections. It loads the current n6k-serve code and reconnects the configured servers; tables made with execute are lost.",
+    },
+    async () => {
+      await pages.restart();
+      await sync();
+      return text(`restarted the page server at ${await pages.baseUrl()}`);
+    },
   );
 
   return sync;

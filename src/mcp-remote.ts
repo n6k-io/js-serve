@@ -6,12 +6,15 @@ import {
   type Tool,
 } from "@modelcontextprotocol/server";
 import type { RemoteListing } from "./remote-mcp";
+import type { Logger } from "./log";
 import type { PageServerClient } from "./page-server-client";
 
 type Registered = { remove: () => void };
 
 // The page server's listing as it arrives over JSON: tool schemas are JSON Schema.
 export type WireListing = Omit<RemoteListing, "tools"> & {
+  // Servers that could not connect, and why.
+  errors: Record<string, string>;
   tools: (Omit<Tool, "inputSchema"> & { inputSchema: JsonSchemaType })[];
 };
 
@@ -34,7 +37,11 @@ function promptSchema(prompt: Prompt): JsonSchemaType {
 
 // Serves each configured server's own MCP tools, prompts and docs from this
 // process; they live in the page server, which forwards each call.
-export function remoteForwarding(mcp: McpServer, pages: PageServerClient) {
+export function remoteForwarding(
+  mcp: McpServer,
+  pages: PageServerClient,
+  log: Logger,
+) {
   const registered = new Map<string, Registered>();
   let running: Promise<void> | undefined;
 
@@ -44,7 +51,9 @@ export function remoteForwarding(mcp: McpServer, pages: PageServerClient) {
   };
 
   const sync = async () => {
-    const { tools, prompts, resources } = await pages.remoteListing();
+    const { tools, prompts, resources, errors } = await pages.remoteListing();
+    for (const [server, error] of Object.entries(errors))
+      log.warn({ server, error }, "server left out of the MCP tool listing");
     const seen = new Set<string>();
     for (const tool of tools)
       keep(
@@ -105,9 +114,7 @@ export function remoteForwarding(mcp: McpServer, pages: PageServerClient) {
   return (): Promise<void> =>
     (running ??= sync()
       .catch((err: unknown) =>
-        console.error(
-          `syncing the servers' MCP tools: ${err instanceof Error ? err.message : String(err)}`,
-        ),
+        log.error({ err }, "syncing the servers' MCP tools failed"),
       )
       .finally(() => (running = undefined)));
 }

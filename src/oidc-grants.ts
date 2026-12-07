@@ -214,7 +214,7 @@ export async function codeGrant(
 }
 
 export async function refreshGrant(
-  endpoints: Endpoints,
+  endpoints: Pick<Endpoints, "tokenEndpoint" | "clientId">,
   refresh: string,
   now: number,
 ): Promise<Tokens> {

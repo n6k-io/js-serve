@@ -4,6 +4,7 @@ import type { Plugin, PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import { compileN6kMdx } from "@n6k.io/build/pipeline";
 import { buildCss } from "./css";
+import { codeOf } from "./errors";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
 export type RootProps = {
@@ -87,8 +88,9 @@ import.meta.hot?.on(${JSON.stringify(RELOAD_EVENT)}, (key) => {
 function realPath(file: string): string {
   try {
     return realpathSync(file);
-  } catch {
-    return file;
+  } catch (err) {
+    if (codeOf(err) === "ENOENT") return file;
+    throw err;
   }
 }
 

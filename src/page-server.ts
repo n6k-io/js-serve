@@ -6,8 +6,11 @@ import { mcpConfigFile } from "./paths";
 import { PageStore } from "./page-store";
 import { loadNative, type Native } from "./ssr-data";
 import { OidcLogins } from "./oidc";
+import { SERVER_LOG, openLog } from "./log";
+import { LoginTokens } from "./login-tokens";
+import { scopeOf } from "./saved-logins";
 import { SavedLogins } from "./saved-logins";
-import { CONTROL_PREFIX, LOCK, readLock } from "./page-lock";
+import { CONTROL_PREFIX, LOCK, PING_MS, readLock } from "./page-lock";
 import { readBody } from "./query-route";
 import { CALLBACK_PATH } from "./sign-in";
 import {
@@ -43,17 +46,26 @@ export async function runPageServer(
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
+  const log = openLog(SERVER_LOG, "page-server");
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
+  const tokens = new LoginTokens(saved, log);
   let native: Promise<Native | string> | undefined;
   const session = new DataSession(
     options.config ?? mcpConfigFile(),
     () =>
-      (native ??= loadNative().catch(
-        (err: unknown) => `native DuckDB unavailable: ${messageOf(err)}`,
-      )),
+      (native ??= loadNative().catch((err: unknown) => {
+        log.error({ err }, "native DuckDB unavailable");
+        return `native DuckDB unavailable: ${messageOf(err)}`;
+      })),
+    log,
     {
-      stamp: () => saved.stamp(),
+      token: (url) => tokens.token(url),
+      forget: (url) => tokens.forget(url),
+      logout: async (url) => {
+        tokens.forget(url);
+        return saved.remove(scopeOf(url));
+      },
       signInLink: async (url) =>
         (await logins.status(url))
           ? logins.start(url, redirectUri())
@@ -76,7 +88,9 @@ export async function runPageServer(
     clearTimeout(timer);
     res.writeHead(200, { "Content-Type": "text/plain" });
     res.write("connected\n");
+    const ping = setInterval(() => res.write("ping\n"), PING_MS);
     req.on("close", () => {
+      clearInterval(ping);
       connections--;
       idle();
     });
@@ -92,6 +106,7 @@ export async function runPageServer(
       await checkPage(server, await site.set(key, mdx));
       send(res, 200, JSON.stringify({ url: urlOf(key) }), json);
     } catch (err) {
+      log.error({ err }, "control route failed");
       send(res, 400, messageOf(err));
     }
   };
@@ -108,6 +123,7 @@ export async function runPageServer(
       server.forget(key);
       send(res, 200, `removed ${key}`);
     } catch (err) {
+      log.error({ err }, "control route failed");
       send(res, 404, messageOf(err));
     }
   };
@@ -126,11 +142,12 @@ export async function runPageServer(
         json,
       );
     } catch (err) {
+      log.error({ err }, "control route failed");
       send(res, 502, messageOf(err));
     }
   };
 
-  const dataRoute = dataRoutes(session, reloadAll);
+  const dataRoute = dataRoutes(session, reloadAll, log);
 
   const pages = () =>
     JSON.stringify(site.list().map((page) => ({ page, url: urlOf(page) })));
@@ -146,6 +163,20 @@ export async function runPageServer(
       return true;
     }
     const route = url.pathname.slice(CONTROL_PREFIX.length);
+    if (route !== "connect") {
+      const start = performance.now();
+      res.on("finish", () =>
+        log.info(
+          {
+            method: req.method,
+            route,
+            status: res.statusCode,
+            ms: Math.round(performance.now() - start),
+          },
+          "control",
+        ),
+      );
+    }
     switch (route) {
       case "health": {
         send(res, 200, version);
@@ -153,6 +184,15 @@ export async function runPageServer(
       }
       case "connect": {
         hold(req, res);
+        break;
+      }
+      case "shutdown": {
+        if (req.method !== "POST") {
+          send(res, 405, "POST");
+          break;
+        }
+        send(res, 200, "shutting down");
+        setImmediate(() => void shutdown());
         break;
       }
       case "pages": {
@@ -181,6 +221,7 @@ export async function runPageServer(
     control,
     data: sessionData(session),
     signIn: (url) => logins.status(url),
+    log,
     login: async (alias, key, returnTo) => {
       const url = site.page(key)?.rootProps().data[alias];
       if (!url) throw new Error(`no source ${alias} on page ${key}`);
@@ -208,15 +249,19 @@ export async function runPageServer(
       token,
       viewKey,
       version,
+      started: Date.now(),
+      config: session.file,
     }),
   );
   console.error(`n6k-serve page server ${server.url}`);
+  log.info({ url: server.url, config: session.file, version }, "started");
 
   const stopped = Promise.withResolvers<void>();
   const shutdown = async () => {
     clearTimeout(timer);
     if (readLock()?.pid === process.pid) rmSync(LOCK, { force: true });
     await server.stop();
+    log.info("stopped");
     stopped.resolve();
   };
   const idle = () => {

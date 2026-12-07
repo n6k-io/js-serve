@@ -1,0 +1,169 @@
+import path from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import type { Command } from "commander";
+import { parseAttachUrls } from "@n6k.io/build/pipeline";
+import { DataArgError, resolveData, type DataSource } from "../data-args";
+import { sourceUrl } from "../files-route";
+import { LoginTokens } from "../login-tokens";
+import { OidcLogins } from "../oidc";
+import { PageServerClient } from "../page-server-client";
+import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
+import { SavedLogins } from "../saved-logins";
+import {
+  reloadPage,
+  startServer,
+  type ServeOptions,
+  type ServedPage,
+  type Site,
+} from "../server";
+import type { RootProps } from "../vite-plugin";
+import { watchFile } from "../watch";
+import {
+  PAGE_SERVER,
+  messageOf,
+  serveOptions,
+  usage,
+  withDataFlags,
+  withServerFlags,
+  type DataFlags,
+  type ServerFlags,
+} from "./options";
+
+// `page` and `sql`: one .mdx page, its sources from `attach:` and --data.
+export function registerPage(program: Command): void {
+  withDataFlags(withServerFlags(program.command("page")))
+    .description("serve one .mdx page")
+    .argument("<page.mdx>")
+    .option("--layout <module>", "layout component, imported like a JS import")
+    .action(
+      async (
+        arg: string,
+        flags: ServerFlags & DataFlags & { layout?: string },
+      ) => {
+        let layout = DEFAULT_LAYOUT;
+        if (flags.layout !== undefined) {
+          try {
+            layout = Bun.resolveSync(flags.layout, process.cwd());
+          } catch (err) {
+            usage(`--layout ${flags.layout}: ${messageOf(err)}`);
+          }
+        }
+        await servePage(arg, flags, serveOptions(flags), layout);
+      },
+    );
+
+  withDataFlags(withServerFlags(program.command("sql")))
+    .description("serve the SQL editor")
+    .option("--console", "serve the SQL console instead of the editor", false)
+    .action(async (flags: ServerFlags & DataFlags & { console: boolean }) => {
+      await servePage(
+        path.join(SRC_DIR, "sql", flags.console ? "console.mdx" : "editor.mdx"),
+        flags,
+        serveOptions(flags),
+        BARE_LAYOUT,
+      );
+    });
+}
+
+function propsFor(sources: Record<string, DataSource>): RootProps {
+  const entries = Object.entries(sources);
+  return {
+    data: Object.fromEntries(entries.map(([a, s]) => [a, s.url])),
+    tokens: Object.fromEntries(entries.map(([a, s]) => [a, s.token])),
+    catalogs: Object.fromEntries(entries.map(([a, s]) => [a, s.catalog])),
+  };
+}
+
+function printSources(
+  data: Record<string, DataSource>,
+  dataFlags: string[],
+): void {
+  const flagged = new Set(Object.keys(resolveData({}, dataFlags)));
+  const rows = Object.entries(data).map(([alias, { url, catalog }]) => {
+    const tag = flagged.has(alias) ? "--data" : "attach:";
+    const name = catalog === alias ? alias : `${alias}:${catalog}`;
+    return [`${name}=${url}`, `(${tag})`] as const;
+  });
+  if (rows.length === 0) return;
+  const width = Math.max(...rows.map(([entry]) => entry.length));
+  console.error("\ndata:");
+  for (const [entry, tag] of rows)
+    console.error(`  ${entry.padEnd(width)}  ${tag}`);
+}
+
+async function servePage(
+  arg: string,
+  flags: DataFlags,
+  options: ServeOptions,
+  layout: string,
+): Promise<void> {
+  const mdxPath = path.resolve(arg);
+  if (!mdxPath.endsWith(".mdx")) usage(`${arg}: not an .mdx file`);
+  if (!existsSync(mdxPath)) usage(`${arg}: no such file`);
+  const saved = new SavedLogins();
+  const logins = new OidcLogins(saved);
+  let pageServer: PageServerClient | undefined;
+
+  const resolveDataFor = (): Record<string, DataSource> => {
+    let urls;
+    try {
+      urls = parseAttachUrls(readFileSync(mdxPath, "utf8"));
+    } catch (err) {
+      throw new DataArgError(`${arg}: ${messageOf(err)}`);
+    }
+    return resolveData(urls, flags.data);
+  };
+
+  let data: Record<string, DataSource>;
+  try {
+    data = resolveDataFor();
+  } catch (err) {
+    if (err instanceof DataArgError) usage(err.message);
+    throw err;
+  }
+  let rootProps = propsFor(data);
+  const page: ServedPage = {
+    title: path.basename(mdxPath),
+    key: "",
+    file: mdxPath,
+    layout,
+    layoutProps: {
+      page: path.basename(mdxPath, ".mdx"),
+      source: sourceUrl(""),
+    },
+    rootProps: () => rootProps,
+  };
+  const site: Site = {
+    resolve: (pathname) => ({ kind: "page", page, rest: pathname }),
+    page: (key) => (key === "" ? page : undefined),
+  };
+  const server = await startServer(site, {
+    ...options,
+    signIn: (url) => logins.status(url),
+    logins: new LoginTokens(saved),
+    logout: () => logins.logout(),
+    login: async (alias, _page, returnTo) => {
+      const source = data[alias];
+      if (!source) throw new Error(`no source ${alias}`);
+      pageServer ??= new PageServerClient(PAGE_SERVER);
+      return pageServer.login(source.url, returnTo);
+    },
+  });
+
+  console.error(`n6k-serve ${server.url}`);
+  printSources(data, flags.data);
+
+  watchFile(mdxPath, async () => {
+    try {
+      const nextData = resolveDataFor();
+      const next = propsFor(nextData);
+      data = nextData;
+      if (JSON.stringify(next) === JSON.stringify(rootProps)) return;
+      rootProps = next;
+      reloadPage(server, "");
+      console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
+    } catch (err) {
+      console.error(messageOf(err));
+    }
+  });
+}

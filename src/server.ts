@@ -9,6 +9,7 @@ import {
   serveSource,
 } from "./files-route";
 import { crossSite } from "./isolation";
+import type { Logger } from "./log";
 import type { LoginStatus } from "./oidc";
 import {
   CALLBACK_PATH,
@@ -28,7 +29,7 @@ import { serveSite } from "./site-route";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
-import { serverData, type ServerData } from "./ssr-data";
+import { serverData, type ServerData, type TokenSource } from "./ssr-data";
 import { stderrLogger } from "./vite-log";
 import {
   RELOAD_EVENT,
@@ -58,8 +59,9 @@ export type ServeOptions = {
   origins: string[];
   // Undefined when the server at url offers no sign-in.
   signIn?: (url: string) => Promise<LoginStatus | undefined>;
-  // Changes when the stored logins change.
-  stamp?: () => Promise<string>;
+  // Access tokens for sources without their own; see LoginTokens.
+  logins?: TokenSource;
+  log?: Logger;
   // Lets the MCP panel, on its host's origin, read the data routes.
   viewKey?: string;
   ssr?: boolean;
@@ -154,7 +156,7 @@ export async function startServer(
   site: Site,
   options: ServeOptions,
 ): Promise<Server> {
-  const data = options.data ?? serverData(options.stamp);
+  const data = options.data ?? serverData(options.logins);
   const vite = await createServer({
     root: SERVE_ROOT,
     cacheDir: process.env.N6K_VITE_CACHE_DIR,

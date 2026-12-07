@@ -4,7 +4,9 @@ import { z } from "zod";
 import { describeComponent, searchComponents } from "./component-docs";
 import { PANEL_META, hasPanel, registerPanel, shown } from "./mcp-app/register";
 import { INSTRUCTIONS } from "./mcp-instructions";
+import type { Logger } from "./log";
 import { registerData } from "./mcp-data";
+import { logTraffic } from "./mcp-log";
 import type { PageServerClient } from "./page-server-client";
 
 const SET_PAGE =
@@ -25,6 +27,7 @@ export function startMcp(
   pages: PageServerClient,
   version: string,
   onClose: () => void,
+  log: Logger,
 ): void {
   const mcp = new McpServer(
     { name: "n6k-serve", version },
@@ -107,10 +110,13 @@ export function startMcp(
     async ({ page }) => text(await pages.removePage(page)),
   );
 
-  const sync = registerData(mcp, pages);
+  const sync = registerData(mcp, pages, log);
 
   const transport = new StdioServerTransport();
   // eslint-disable-next-line unicorn/prefer-add-event-listener -- Transport has no addEventListener
   transport.onclose = onClose;
-  void mcp.connect(transport).then(sync);
+  void mcp.connect(transport).then(() => {
+    logTraffic(transport, log);
+    return sync();
+  });
 }

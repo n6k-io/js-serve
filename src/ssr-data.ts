@@ -1,6 +1,6 @@
 import { serverN6k } from "@n6k.io/db";
 import type { Connect, MetadataFns } from "@n6k.io/ui/duckdb";
-import { EXTENSION_DIR, secretDir } from "./paths";
+import { EXTENSION_DIR } from "./paths";
 import type { RootProps } from "./vite-plugin";
 
 export type Engine = { connect: Connect; metadataFns: MetadataFns };
@@ -28,10 +28,18 @@ export type Native = {
 type Opened = Engine & {
   dispose: () => void;
   failures: Record<string, string>;
-  stamp: string | undefined;
+  setTokens: () => Promise<void>;
 };
 
-type Spec = { path: string; options: Record<string, string> };
+// ws is the source's own URL, for its login; path is what ATTACH dials.
+type Spec = { ws: string; path: string; options: Record<string, string> };
+
+export type TokenSource = {
+  // Undefined when no login is stored for the server.
+  token: (wsUrl: string) => Promise<string | undefined>;
+  // The next token() reads the stored login again.
+  forget: (wsUrl: string) => void;
+};
 
 export const DATA_TIMEOUT_MS = 10_000;
 const REPO =
@@ -52,6 +60,12 @@ export const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
 export const sql = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+// An in-memory access token for every n6k URL under scope; a newer one replaces it.
+export function secretSql(scope: string, token: string): string {
+  const name = `n6k_${Bun.hash(scope).toString(36)}`;
+  return `CREATE OR REPLACE SECRET ${name} (TYPE n6k, TOKEN ${sql(token)}, SCOPE ${sql(scope)})`;
+}
 
 function attachSql(alias: string, { path: url, options }: Spec): string {
   const opts = Object.entries(options).map(([k, v]) => `${k} ${sql(v)}`);
@@ -81,10 +95,8 @@ export async function loadNative(): Promise<Native> {
     import("@n6k.io/db/native/create-native-duckdb"),
     import("@n6k.io/db/native-wasm-adapter/adapter"),
   ]);
-  const duckdbConfig = {
-    extension_directory: EXTENSION_DIR,
-    secret_directory: secretDir(),
-  };
+  // Each instance gets its own empty secret_directory: logins arrive as in-memory tokens.
+  const duckdbConfig = { extension_directory: EXTENSION_DIR };
   const scratch = await createNativeDuckDB({ duckdbConfig });
   try {
     await scratch.conn.run(`INSTALL n6k_client FROM ${sql(REPO)}`);
@@ -125,16 +137,16 @@ function databases(
       CATALOG: props.catalogs?.[alias] ?? alias,
     };
     if (props.tokens[alias]) options.TOKEN = props.tokens[alias];
-    specs[alias] = { path: url, options };
+    specs[alias] = { ws, path: url, options };
   }
   return specs;
 }
 
 export const UNAUTHORIZED = "unauthorized";
 
-// `stamp` changes when the stored logins change; a database that failed with
-// unauthorized is opened again once they have, so it loads the new login.
-export function serverData(stamp?: () => Promise<string>): ServerData {
+// A page whose source was refused for want of a login is opened again on its
+// next request, with whatever login has been stored since.
+export function serverData(logins?: TokenSource): ServerData {
   let native: Promise<Native | string> | undefined;
   // One database per page, kept until the page's sources change or it is removed.
   const pages = new Map<string, { key: string; opened: Promise<Opened> }>();
@@ -152,24 +164,33 @@ export function serverData(stamp?: () => Promise<string>): ServerData {
       return message;
     }));
 
-  const stampNow = async (): Promise<string | undefined> => {
-    try {
-      return await stamp?.();
-    } catch {
-      return undefined;
-    }
-  };
-
   async function open(n: Native, specs: Record<string, Spec>): Promise<Opened> {
-    const opened = await stampNow();
     const created = await within(n.create({}), "duckdb");
     const failures: Record<string, string> = {};
+    const applied = new Map<string, string>();
+    const setTokens = async () => {
+      for (const [alias, spec] of Object.entries(specs)) {
+        if (spec.options.TOKEN) continue;
+        try {
+          const token = await logins?.token(spec.ws);
+          const scope = spec.path.split("?", 1)[0]!;
+          if (!token || applied.get(scope) === token) continue;
+          await created.conn.run(secretSql(scope, token));
+          applied.set(scope, token);
+        } catch (err) {
+          failures[alias] = messageOf(err);
+        }
+      }
+    };
+    await setTokens();
     await Promise.all(
-      Object.entries(specs).map(([alias, spec]) =>
-        within(created.conn.run(attachSql(alias, spec)), "attach").catch(
-          (err: unknown) => void (failures[alias] = messageOf(err)),
+      Object.entries(specs)
+        .filter(([alias]) => !Object.hasOwn(failures, alias))
+        .map(([alias, spec]) =>
+          within(created.conn.run(attachSql(alias, spec)), "attach").catch(
+            (err: unknown) => void (failures[alias] = messageOf(err)),
+          ),
         ),
-      ),
     );
     // After the attaches: a first ATTACH needs the local filesystem.
     for (const statement of LOCKDOWN) await created.conn.run(statement);
@@ -182,7 +203,7 @@ export function serverData(stamp?: () => Promise<string>): ServerData {
       metadataFns,
       failures,
       dispose: created.dispose,
-      stamp: opened,
+      setTokens,
     };
   }
 
@@ -220,13 +241,6 @@ export function serverData(stamp?: () => Promise<string>): ServerData {
     disposeLater(previous.opened);
   }
 
-  async function stale(o: Opened): Promise<boolean> {
-    if (!Object.values(o.failures).some((m) => m.includes(UNAUTHORIZED)))
-      return false;
-    const now = await stampNow();
-    return now !== undefined && now !== o.stamp;
-  }
-
   async function engineFor(page: string, props: RootProps): Promise<Lookup> {
     const failures: Record<string, string> = {};
     if (Object.keys(props.data).length === 0)
@@ -235,14 +249,21 @@ export function serverData(stamp?: () => Promise<string>): ServerData {
     if (typeof n === "string")
       return { engine: undefined, failures, skipped: n };
     const specs = databases(props, failures);
-    let opened = openFor(page, n, specs);
+    const opened = openFor(page, n, specs);
     try {
-      if (await stale(await opened)) {
-        forget(page);
-        opened = openFor(page, n, specs);
-      }
-      const { connect, metadataFns, failures: attach } = await opened;
+      const {
+        connect,
+        metadataFns,
+        failures: attach,
+        setTokens,
+      } = await opened;
+      await setTokens();
       Object.assign(failures, attach);
+      const refused = Object.entries(attach).filter(([, m]) =>
+        m.includes(UNAUTHORIZED),
+      );
+      for (const [alias] of refused) logins?.forget(specs[alias]!.ws);
+      if (refused.length > 0) forget(page);
       for (const [alias, message] of Object.entries(failures))
         logOnce(`no server data for ${alias}: ${message}`);
       return { engine: { connect, metadataFns }, failures };

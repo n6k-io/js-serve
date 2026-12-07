@@ -6,6 +6,7 @@ import {
   type LoginHooks,
 } from "./data-connections";
 import { DataRemotes } from "./data-remotes";
+import type { Logger } from "./log";
 import { ConfigFile, type McpConfig } from "./mcp-config";
 import {
   messageOf,
@@ -22,6 +23,8 @@ export { DataError } from "./data-connections";
 
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
+export type Listed = RemoteListing & { errors: Record<string, string> };
+
 // The page server's one DuckDB: every page and the MCP data tools read through it,
 // by the aliases in the config. DataSession adds the tools.
 export class DataCore {
@@ -34,20 +37,22 @@ export class DataCore {
   constructor(
     readonly file: string,
     private readonly native: () => Promise<Native | string>,
+    protected readonly log: Logger,
     logins?: LoginHooks,
     private readonly version = "dev",
   ) {
     this.configFile = new ConfigFile(file);
-    this.conns = new DataConnections(native, logins, () => {
-      this.attached.clear();
-      this.remotes.closeAll();
-    });
+    this.conns = new DataConnections(native, log, logins);
     this.remotes = new DataRemotes(this.conns, version);
   }
 
+  // Changes to servers, connections and aliases, one at a time; each server call in them is bounded.
   protected serial<T>(work: () => Promise<T>): Promise<T> {
     const next = this.queue.then(work, work);
-    this.queue = next.catch(() => {});
+    this.queue = next.then(
+      () => {},
+      () => {},
+    );
     return next;
   }
 
@@ -59,14 +64,9 @@ export class DataCore {
     return this.configFile.save(config);
   }
 
-  // Pages read through these; undefined config errors leave pages without data.
+  // Pages read through these; a broken config is an error on every page.
   sources(): RootProps {
-    let config: McpConfig;
-    try {
-      config = this.config();
-    } catch {
-      return { data: {}, tokens: {} };
-    }
+    const config = this.config();
     const entries = Object.entries(config.aliases);
     return {
       data: Object.fromEntries(
@@ -116,18 +116,16 @@ export class DataCore {
   // Attaches what is configured but not yet attached; an alias that fails is left out.
   protected async attachAll(): Promise<Record<string, string>> {
     const failures: Record<string, string> = {};
-    const aliases = Object.keys(this.config().aliases);
-    // A second pass re-attaches what a reopen during the first one dropped.
-    for (let pass = 0; pass < 2; pass++)
-      for (const alias of aliases) {
-        if (this.attached.has(alias) || Object.hasOwn(failures, alias))
-          continue;
-        try {
-          await this.attachAlias(alias);
-        } catch (err) {
-          failures[alias] = messageOf(err);
-        }
+    const refused = await this.conns.refreshTokens();
+    for (const [alias, { server }] of Object.entries(this.config().aliases)) {
+      if (refused[server]) failures[alias] = refused[server];
+      if (this.attached.has(alias)) continue;
+      try {
+        await this.attachAlias(alias);
+      } catch (err) {
+        failures[alias] = messageOf(err);
       }
+    }
     return failures;
   }
 
@@ -157,12 +155,19 @@ export class DataCore {
     });
   }
 
-  // Every configured server's MCP tools, prompts and docs; a server that cannot connect is left out.
-  remoteListing(): Promise<RemoteListing> {
+  // Every configured server's MCP tools, prompts and docs; errors names each server that could not connect, and why.
+  remoteListing(): Promise<Listed> {
     return this.serial(async () => {
       const names = Object.keys(this.config().servers).toSorted();
-      for (const name of names) await this.connect(name).catch(() => {});
-      return this.remotes.listing(names);
+      const errors: Record<string, string> = {};
+      for (const name of names)
+        try {
+          await this.connect(name);
+        } catch (err) {
+          errors[name] = messageOf(err);
+          this.log.warn({ server: name, err }, "connect failed");
+        }
+      return { ...this.remotes.listing(names), errors };
     });
   }
 

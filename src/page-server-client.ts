@@ -1,14 +1,10 @@
-import path from "node:path";
-import { spawn } from "node:child_process";
-import { mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { CONTROL_PREFIX, PING_MS } from "./page-lock";
 import {
-  CONTROL_PREFIX,
-  LOCK,
-  LOG,
-  alive,
-  readLock,
-  type LockInfo,
-} from "./page-lock";
+  findOrStartServer,
+  stopServer,
+  type Running,
+} from "./page-server-process";
+import type { Logger } from "./log";
 import { PagesError } from "./pages";
 import type { WireListing } from "./mcp-remote";
 import type {
@@ -16,84 +12,18 @@ import type {
   GetPromptResult,
   ReadResourceResult,
 } from "@modelcontextprotocol/client";
-import { SRC_DIR, STATE_DIR } from "./paths";
 import { VIEW_KEY_HEADER } from "./query-wire";
 import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
 import type { ServeOptions } from "./server";
 
-type Running = Required<Omit<LockInfo, "viewKey">> & { viewKey?: string };
-
-const START_TIMEOUT_MS = 60_000;
-const CLI = path.join(SRC_DIR, "cli.ts");
-
-function running(lock: LockInfo | undefined): lock is Running {
-  return lock?.url !== undefined && lock.token !== undefined;
-}
-
-async function healthy(lock: Running): Promise<boolean> {
-  try {
-    const res = await fetch(new URL(`${CONTROL_PREFIX}health`, lock.url), {
-      headers: { authorization: `Bearer ${lock.token}` },
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
-  const log = openSync(LOG, "a");
-  const child = spawn(
-    process.execPath,
-    [
-      CLI,
-      "page-server",
-      "--port",
-      String(options.port),
-      "--host",
-      options.hostname,
-      ...(options.ssr === false ? ["--no-ssr"] : []),
-      ...(options.config === undefined ? [] : ["--config", options.config]),
-    ],
-    { detached: true, stdio: ["ignore", log, log] },
-  );
-  child.unref();
-  return child;
-}
-
-// The first caller to create LOCK starts the server; everyone else waits for its port.
-export async function findOrStartServer(
-  options: ServeOptions,
-): Promise<Running> {
-  mkdirSync(STATE_DIR, { recursive: true });
-  const deadline = Date.now() + START_TIMEOUT_MS;
-  let started: ReturnType<typeof spawn> | undefined;
-  while (Date.now() < deadline) {
-    const lock = readLock();
-    if (running(lock) && alive(lock.pid) && (await healthy(lock))) return lock;
-    if (lock && !alive(lock.pid)) rmSync(LOCK, { force: true });
-    else if (!lock) {
-      try {
-        writeFileSync(LOCK, JSON.stringify({ pid: process.pid }), {
-          flag: "wx",
-        });
-        started = spawnServer(options);
-      } catch {
-        // Another process created LOCK first.
-      }
-    } else if (started && started.exitCode !== null) {
-      rmSync(LOCK, { force: true });
-      throw new Error(`page server exited (${started.exitCode}); see ${LOG}`);
-    }
-    await Bun.sleep(100);
-  }
-  throw new Error(`page server did not start within 60s; see ${LOG}`);
-}
-
 export class PageServerClient {
   private lock: Running | undefined;
+  private connecting: Promise<Running> | undefined;
 
-  constructor(private readonly options: ServeOptions) {}
+  constructor(
+    private readonly options: ServeOptions,
+    private readonly log?: Logger,
+  ) {}
 
   async baseUrl(): Promise<string> {
     if (!this.lock) await this.connect();
@@ -108,22 +38,63 @@ export class PageServerClient {
     return key;
   }
 
-  async connect(): Promise<void> {
-    this.lock = await findOrStartServer(this.options);
-    void this.hold(this.lock);
+  // Finds the running page server or starts one; one attempt at a time.
+  connect(): Promise<Running> {
+    this.connecting ??= (async () => {
+      const lock = await findOrStartServer(this.options);
+      this.lock = lock;
+      void this.hold(lock);
+      return lock;
+    })().finally(() => (this.connecting = undefined));
+    return this.connecting;
+  }
+
+  // Stops the shared page server and starts a new one, which loads the current code.
+  async restart(): Promise<void> {
+    if (!this.lock) await this.connect();
+    const old = this.lock!;
+    await stopServer(old);
+    if (this.lock === old) this.lock = undefined;
+    await this.connect();
   }
 
   // The server counts these open responses and exits once none are left.
+  // It pings every PING_MS; three missed pings, or the connection ending, means
+  // it is gone, and this connects again: to it if it still answers, else to a new one.
   private async hold(lock: Running): Promise<void> {
+    const abort = new AbortController();
+    let last = Date.now();
+    const watch = setInterval(() => {
+      if (Date.now() - last > PING_MS * 3) abort.abort(new Error("no ping"));
+    }, PING_MS);
+    let reason: unknown = new Error("connection ended");
     try {
       const res = await fetch(new URL(`${CONTROL_PREFIX}connect`, lock.url), {
         headers: { authorization: `Bearer ${lock.token}` },
+        signal: abort.signal,
+        timeout: false,
       });
-      for await (const chunk of res.body ?? []) void chunk;
-    } catch {
-      // Server gone; the next call reconnects.
+      for await (const chunk of res.body ?? []) {
+        void chunk;
+        last = Date.now();
+      }
+    } catch (err) {
+      reason = abort.signal.aborted ? abort.signal.reason : err;
+    } finally {
+      clearInterval(watch);
     }
-    if (this.lock === lock) this.lock = undefined;
+    if (this.lock !== lock) return;
+    this.lock = undefined;
+    this.log?.warn({ err: reason, pid: lock.pid }, "lost the page server");
+    try {
+      const next = await this.connect();
+      this.log?.info({ pid: next.pid }, "reconnected to the page server");
+    } catch (err) {
+      this.log?.error(
+        { err },
+        "reconnecting to the page server failed; each call tries again",
+      );
+    }
   }
 
   private async call(route: string, init: RequestInit = {}): Promise<string> {
@@ -178,17 +149,17 @@ export class PageServerClient {
     });
   }
 
-  query(sql: string): Promise<string> {
+  query(sql: string, timeoutSeconds?: number): Promise<string> {
     return this.call("data/query", {
       method: "POST",
-      body: JSON.stringify({ sql }),
+      body: JSON.stringify({ sql, timeout_seconds: timeoutSeconds }),
     });
   }
 
-  execute(sql: string): Promise<string> {
+  execute(sql: string, timeoutSeconds?: number): Promise<string> {
     return this.call("data/execute", {
       method: "POST",
-      body: JSON.stringify({ sql }),
+      body: JSON.stringify({ sql, timeout_seconds: timeoutSeconds }),
     });
   }
 
