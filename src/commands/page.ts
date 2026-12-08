@@ -22,7 +22,6 @@ import {
 import type { DataSources } from "../vite-plugin";
 import { watchFile } from "../watch";
 import {
-  messageOf,
   serveOptions,
   usage,
   withDataFlags,
@@ -30,6 +29,7 @@ import {
   type DataFlags,
   type ServerFlags,
 } from "./options";
+import { messageOf } from "../errors";
 
 // `page` and `sql`: one .mdx page, its sources from `attach:` and --data.
 export function registerPage(program: Command): void {

@@ -1,5 +1,6 @@
 import type { DataConnections } from "./data-connections";
 import { RemoteServer, type RemoteListing } from "./remote-mcp";
+import { messageOf } from "./errors";
 
 // Each server's MCP session over its n6k connection, by server name.
 export class DataRemotes {
@@ -79,7 +80,7 @@ export class DataRemotes {
       if (first?.type !== "text") throw new Error(`${tool} returned no text`);
       who = JSON.parse(first.text);
     } catch (err) {
-      return `${tool} failed: ${err instanceof Error ? err.message : String(err)}`;
+      return `${tool} failed: ${messageOf(err)}`;
     }
     if (who.auth === "none") return "Not signed in.";
     if (who.auth === "api_key") return "Connected with an API key.";

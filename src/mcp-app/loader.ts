@@ -9,6 +9,7 @@ import {
   type SignIn,
 } from "../sign-in";
 import { PANEL_FLAG, PANEL_SIGN_OUT } from "./panel-flag";
+import { messageOf } from "../errors";
 
 const SIGN_IN_POLL_MS = 2000;
 const OVERLAY_ID = "n6k-sign-in";
@@ -132,7 +133,7 @@ app.ontoolresult = async (result) => {
     });
     for (const module of modules) await import(/* @vite-ignore */ module);
   } catch (err) {
-    fail(`n6k: ${err instanceof Error ? err.message : String(err)}`);
+    fail(`n6k: ${messageOf(err)}`);
   }
 };
 

@@ -10,6 +10,7 @@ import { registerData } from "./mcp-data";
 import { logTraffic } from "./mcp-log";
 import { PagesError } from "./pages";
 import type { PageServerClient } from "./page-server-client";
+import { messageOf } from "./errors";
 
 const newPageId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 
@@ -99,10 +100,7 @@ export function startMcp(
         set = await pages.setPage(id, mdx);
       } catch (err) {
         // The page is stored even when its build fails; the id lets the fix replace it.
-        throw new PagesError(
-          `id: ${id}\n${err instanceof Error ? err.message : String(err)}`,
-          { cause: err },
-        );
+        throw new PagesError(`id: ${id}\n${messageOf(err)}`, { cause: err });
       }
       const { url, issues } = set;
       return panel()

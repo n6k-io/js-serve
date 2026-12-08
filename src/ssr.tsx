@@ -23,6 +23,7 @@ import {
   type LayoutProps,
   type PageSource,
 } from "./vite-plugin";
+import { messageOf } from "./errors";
 
 const ROOT_DIV = `<div id="root"></div>`;
 
@@ -142,7 +143,7 @@ async function renderPage(
       onError: (err, info) => {
         if (abort.signal.aborted) return;
         console.error(`ssr ${page.file}:`, err);
-        const message = err instanceof Error ? err.message : String(err);
+        const message = messageOf(err);
         const component = componentOf(info?.componentStack);
         errors.push(component ? `${component}: ${message}` : message);
       },
@@ -196,11 +197,7 @@ export async function checkRender(
         `${pendingReads} read(s) still loading after ${CHECK_WAIT_MS / 1000}s; the parts that show them were not checked`,
       );
   } catch (err) {
-    issues.push(
-      ...(errors.length > 0
-        ? errors
-        : [err instanceof Error ? err.message : String(err)]),
-    );
+    issues.push(...(errors.length > 0 ? errors : [messageOf(err)]));
   }
   return issues;
 }
@@ -236,7 +233,7 @@ export async function withServerRender(
   } catch (err) {
     const detail = err instanceof Error ? (err.stack ?? err.message) : err;
     console.error(`ssr ${page.file}: ${String(detail)}`);
-    summary.error = err instanceof Error ? err.message : String(err);
+    summary.error = messageOf(err);
   }
   summary.ms = Math.round(performance.now() - started);
   const info = script(SUMMARY_ID, json(summary));

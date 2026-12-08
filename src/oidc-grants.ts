@@ -1,3 +1,5 @@
+import { messageOf } from "./errors";
+
 export class OidcError extends Error {}
 
 const PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
@@ -46,9 +48,7 @@ async function fetchJson(url: string): Promise<Json | undefined> {
   try {
     res = await fetch(url);
   } catch (err) {
-    throw new OidcError(
-      `${url}: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new OidcError(`${url}: ${messageOf(err)}`);
   }
   if (res.status === 404) return undefined;
   if (!res.ok) throw new OidcError(`${url}: HTTP ${res.status}`);

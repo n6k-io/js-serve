@@ -21,14 +21,11 @@ import {
   startServer,
   type ServeOptions,
 } from "./server";
+import { messageOf } from "./errors";
 
 type SetBody = { mdx: string };
 
 const json = { "Content-Type": "application/json" };
-
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 function random(): string {
   return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(

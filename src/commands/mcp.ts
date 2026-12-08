@@ -5,13 +5,13 @@ import { PageServerClient } from "../page-server-client";
 import type { ServeOptions } from "../server";
 import { restartServer, serverInfo } from "./mcp-server";
 import {
-  messageOf,
   pageServerOptions,
   usage,
   withPageServerFlags,
   type Context,
   type ServerFlags,
 } from "./options";
+import { messageOf } from "../errors";
 
 // `mcp` and `mcp server [restart]`.
 export function registerMcp(program: Command, ctx: Context): void {

@@ -3,6 +3,7 @@ import { TAG, type QueryReply } from "./query-wire";
 import { REFUSED } from "./isolation";
 import type { ServerData } from "./server-data";
 import { send, type Site } from "./server";
+import { messageOf } from "./errors";
 
 function encodeValue(value: unknown): unknown {
   if (typeof value === "bigint")
@@ -57,7 +58,7 @@ export async function serveQuery(
       "Content-Type": "application/json",
     });
   } catch (err) {
-    send(res, 400, err instanceof Error ? err.message : String(err));
+    send(res, 400, messageOf(err));
   } finally {
     await conn.close();
   }

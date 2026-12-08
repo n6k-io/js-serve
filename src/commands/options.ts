@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Command } from "commander";
 import type { ServeOptions } from "../server";
+import { messageOf } from "../errors";
 
 // Thrown for bad input; cli.ts prints the message and exits 1.
 export class UsageError extends Error {}
@@ -8,9 +9,6 @@ export class UsageError extends Error {}
 export function usage(message: string): never {
   throw new UsageError(message);
 }
-
-export const messageOf = (err: unknown) =>
-  err instanceof Error ? err.message : String(err);
 
 // What a command needs from the entry point.
 export type Context = {

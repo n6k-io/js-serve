@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { serverUrl, viewHeaders } from "../page-origin";
+import { messageOf } from "../errors";
 
 export type Source =
   | { state: "loading" }
@@ -35,7 +36,7 @@ export function useSource(url: string): Source {
         live &&
         setSource({
           state: "error",
-          message: err instanceof Error ? err.message : String(err),
+          message: messageOf(err),
         }),
     );
     return () => {

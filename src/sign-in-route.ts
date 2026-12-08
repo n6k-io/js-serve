@@ -16,12 +16,10 @@ import {
 import { send, type ServeOptions, type Site } from "./server";
 import type { ServerData } from "./server-data";
 import type { DataSources } from "./vite-plugin";
+import { messageOf } from "./errors";
 
 const CHECK_TIMEOUT_MS = 10_000;
 const HTML = { "Content-Type": "text/html; charset=utf-8" };
-
-const messageOf = (err: unknown) =>
-  err instanceof Error ? err.message : String(err);
 
 // Undefined when the check fails or takes too long; both are logged.
 async function checked(

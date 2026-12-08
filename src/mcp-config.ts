@@ -1,5 +1,5 @@
 import path from "node:path";
-import { codeOf } from "./errors";
+import { codeOf, messageOf } from "./errors";
 import { UrlError, extensionUrl, toWsUrl } from "./n6k-url";
 import {
   chmodSync,
@@ -48,7 +48,7 @@ export function parseConfig(text: string, file: string): McpConfig {
   try {
     raw = Bun.YAML.parse(text);
   } catch (err) {
-    throw new ConfigError(at(err instanceof Error ? err.message : String(err)));
+    throw new ConfigError(at(messageOf(err)));
   }
   const top = mapping(raw, at("config"));
   for (const key of Object.keys(top))
