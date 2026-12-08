@@ -2,7 +2,7 @@ import { CONTROL_PREFIX, PING_MS } from "./page-lock";
 import {
   controlHeaders,
   findOrStartServer,
-  stopServer,
+  restartServer,
   type Running,
 } from "./page-server-process";
 import type { Logger } from "./log";
@@ -17,6 +17,8 @@ import { Auth, TOKEN_HEADER, TOKEN_PARAM } from "./auth";
 import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
 import type { ServeOptions } from "./server";
 
+const CALL_WAIT_MS = 3000;
+
 export class PageServerClient {
   private lock: Running | undefined;
   private connecting: Promise<Running> | undefined;
@@ -27,8 +29,28 @@ export class PageServerClient {
   ) {}
 
   async baseUrl(): Promise<string> {
-    if (!this.lock) await this.connect();
-    return this.lock!.url;
+    const lock = await this.ready();
+    return lock.url;
+  }
+
+  // The connection, waiting at most CALL_WAIT_MS for it; the connect goes on after a timeout.
+  private async ready(): Promise<Running> {
+    if (this.lock) return this.lock;
+    const timeout = Promise.withResolvers<never>();
+    const timer = setTimeout(
+      () =>
+        timeout.reject(
+          new PagesError(
+            "page server still starting; try again. If this persists, ask the user whether to call restart_server.",
+          ),
+        ),
+      CALL_WAIT_MS,
+    );
+    try {
+      return await Promise.race([this.connect(), timeout.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   // Sent to the MCP panel, which reads this page's routes from its host's origin,
@@ -49,12 +71,12 @@ export class PageServerClient {
   }
 
   // Stops the shared page server and starts a new one, which loads the current code.
+  // Works whatever state the running one is in: it need not answer.
   async restart(): Promise<void> {
-    if (!this.lock) await this.connect();
-    const old = this.lock!;
-    await stopServer(old);
-    if (this.lock === old) this.lock = undefined;
-    await this.connect();
+    this.lock = undefined;
+    const { started } = await restartServer(this.options);
+    this.lock = started;
+    void this.hold(started);
   }
 
   // The server counts these open responses and exits once none are left.
@@ -97,8 +119,7 @@ export class PageServerClient {
   }
 
   private async call(route: string, init: RequestInit = {}): Promise<string> {
-    if (!this.lock) await this.connect();
-    const lock = this.lock!;
+    const lock = await this.ready();
     const res = await fetch(new URL(`${CONTROL_PREFIX}${route}`, lock.url), {
       ...init,
       headers: controlHeaders(),

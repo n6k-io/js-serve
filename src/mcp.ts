@@ -43,7 +43,7 @@ export function startMcp(
   onClose: () => void,
   log: Logger,
   app: boolean | undefined,
-): void {
+): () => Promise<void> {
   const mcp = new McpServer(
     { name: "n6k-serve", version },
     {
@@ -157,8 +157,6 @@ export function startMcp(
   const transport = new StdioServerTransport();
   // eslint-disable-next-line unicorn/prefer-add-event-listener -- Transport has no addEventListener
   transport.onclose = onClose;
-  void mcp.connect(transport).then(() => {
-    logTraffic(transport, log);
-    return sync();
-  });
+  void mcp.connect(transport).then(() => logTraffic(transport, log));
+  return sync;
 }

@@ -9,6 +9,7 @@ import {
   pagesDir,
   serverStatus,
   setReply,
+  settled,
   spawnMcp,
   stopPageServer,
   tempHome,
@@ -213,6 +214,7 @@ test("every mcp process shares one page server; pages outlive it", async () => {
   const dir = home();
   const [a, b] = [started(dir), started(dir)];
   await Promise.all([a.init(), b.init()]);
+  await Promise.all([settled(a, "list_pages"), settled(b, "list_pages")]);
   const pid = pageServerPid(dir);
   expect(pid).toBeDefined();
   expect(await serverStatus(dir)).toMatch(/^clients +2$/m);
@@ -245,8 +247,8 @@ test("every mcp process shares one page server; pages outlive it", async () => {
 
   const again = started(dir);
   await again.init();
+  const after = await settled(again, "list_pages");
   expect(pageServerPid(dir)).not.toBe(pid);
-  const after = await again.call("list_pages");
   const relisted = JSON.parse(after.text) as { page: string; url: string }[];
   expect(relisted.map((x) => x.page)).toEqual([shared.id]);
   expect(await pageJson(relisted[0]!.url)).toContain("shared");

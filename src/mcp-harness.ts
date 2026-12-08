@@ -144,6 +144,16 @@ export function spawnMcp(
   return { proc, lines, request, call, init };
 }
 
+// A tool call, retried while the page server is still starting.
+export async function settled(mcp: Mcp, name: string, args: object = {}) {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const reply = await mcp.call(name, args);
+    if (!reply.text.startsWith("page server still starting")) return reply;
+    if (Date.now() > deadline) return reply;
+  }
+}
+
 // set_page's reply: `id: <id>`, then the page's URL when the host has no panel.
 export function setReply(text: string): { id: string; url: string } {
   const [first = "", second = ""] = text.split("\n");
