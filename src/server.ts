@@ -12,6 +12,7 @@ import { ANY_PAGE, type Auth } from "./auth";
 import type { Logger } from "./log";
 import type { LoginStatus } from "./oidc";
 import {
+  AUTH_PREFIX,
   CALLBACK_PATH,
   LOGOUT_PATH,
   LOGIN_PREFIX,
@@ -19,6 +20,7 @@ import {
   STATUS_PREFIX,
 } from "./sign-in";
 import {
+  serveAuth,
   serveCallback,
   serveLogout,
   serveLogin,
@@ -27,7 +29,7 @@ import {
 } from "./sign-in-route";
 import { serveSite } from "./site-route";
 import { PAGE_PREFIX, servePageData } from "./page-route";
-import { checkRender } from "./ssr";
+import { checkRender, type RenderCheck } from "./ssr";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
@@ -68,6 +70,8 @@ export type ServeOptions = {
   ssr?: boolean;
   // login resolves to the issuer's authorize URL; callback to who signed in.
   login?: (alias: string, page: string, returnTo?: string) => Promise<string>;
+  // Resolves a server's host[:port] to the issuer's authorize URL.
+  loginHost?: (host: string) => Promise<string>;
   callback?: (
     params: URLSearchParams,
   ) => Promise<{ user: string; returnTo?: string }>;
@@ -94,7 +98,7 @@ export type Server = {
   url: string;
   port: number;
   vite: ViteDevServer;
-  check: (page: ServedPage) => Promise<string[]>;
+  check: (page: ServedPage, waitMs?: number) => Promise<RenderCheck>;
   stop: () => Promise<void>;
 };
 
@@ -153,6 +157,7 @@ function routes(site: Site, options: Serving, data: ServerData): Plugin {
     const check: Refused = (page) => !options.auth.allows(req, url, port, page);
     if (pathname.startsWith(LOGIN_PREFIX))
       return serveLogin(options, res, url, check);
+    if (pathname.startsWith(AUTH_PREFIX)) return serveAuth(options, res, url);
     if (pathname === CALLBACK_PATH) return serveCallback(options, res, url);
     if (pathname === LOGOUT_PATH)
       return serveLogout(options, req, res, () => check(ANY_PAGE));
@@ -240,7 +245,7 @@ export async function startServer(
     url,
     port,
     vite,
-    check: (page) => checkRender(vite, page, data),
+    check: (page, waitMs) => checkRender(vite, page, data, waitMs),
     stop: async () => {
       data.stop();
       await vite.close();

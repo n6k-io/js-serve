@@ -11,20 +11,15 @@ import { logTraffic } from "./mcp-log";
 import { PagesError } from "./pages";
 import type { PageServerClient } from "./page-server-client";
 import { messageOf } from "./errors";
+import { CHECK_WAIT_MS, MAX_CHECK_MS, renderReport } from "./render-report";
 
 const newPageId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 
 const SET_PAGE_BASE =
   "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Give the page a title with `title:` in the frontmatter. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
-const SET_PAGE_CHECK =
-  "It is then rendered with 1s of data; the reply lists any render errors (`Component: message`), which break that part of the page: fix them and set_page again.";
+const SET_PAGE_CHECK = `It is then rendered with ${CHECK_WAIT_MS}ms of data. The reply says what was checked and lists errors, which break that part of the page: fix them and set_page again. Parts still loading are not errors: check_page checks them with a longer wait.`;
 const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. ${SET_PAGE_CHECK} The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.`;
 const SET_PAGE_URL = `${SET_PAGE_BASE} Returns the build error, if any, or the page's URL. ${SET_PAGE_CHECK}`;
-
-const withIssues = (head: string, issues: string[]) =>
-  issues.length === 0
-    ? head
-    : [head, "Render issues:", ...issues.map((i) => `- ${i}`)].join("\n");
 
 function text(value: unknown) {
   return {
@@ -102,15 +97,20 @@ export function startMcp(
         // The page is stored even when its build fails; the id lets the fix replace it.
         throw new PagesError(`id: ${id}\n${messageOf(err)}`, { cause: err });
       }
-      const { url, issues } = set;
+      const { url, check } = set;
+      const report = renderReport(check, {
+        page: id,
+        head: "Checked:",
+        stacks: false,
+      });
       return panel()
         ? shown(
             await pages.baseUrl(),
             pages.pageToken(id),
             id,
-            withIssues(`id: ${id}`, issues),
+            `id: ${id}\n${report}`,
           )
-        : text(withIssues(`id: ${id}\n${url}`, issues));
+        : text(`id: ${id}\n${url}\n${report}`);
     },
   );
   const panelParts = registerPanel(mcp, pages);
@@ -124,6 +124,26 @@ export function startMcp(
   };
   if (app === undefined) mcp.server.oninitialized = settlePanel;
   else settlePanel();
+
+  mcp.registerTool(
+    "check_page",
+    {
+      description: `Render a page again, waiting up to timeout_ms (at most ${MAX_CHECK_MS}) for its data, and report what was checked, errors with their stack traces (stacks: false leaves them out), and parts still loading.`,
+      inputSchema: z.object({
+        page: z.string(),
+        timeout_ms: z.number().int().positive().max(MAX_CHECK_MS),
+        stacks: z.boolean().default(true),
+      }),
+    },
+    async ({ page, timeout_ms, stacks }) =>
+      text(
+        renderReport(await pages.checkPage(page, timeout_ms), {
+          page,
+          head: `Checked ${page}:`,
+          stacks,
+        }),
+      ),
+  );
 
   mcp.registerTool(
     "sign_in",

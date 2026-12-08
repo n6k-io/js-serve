@@ -16,6 +16,7 @@ import type {
 import { Auth, TOKEN_HEADER, TOKEN_PARAM } from "./auth";
 import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
 import type { ServeOptions } from "./server";
+import type { RenderCheck } from "./ssr";
 
 const CALL_WAIT_MS = 3000;
 
@@ -132,12 +133,21 @@ export class PageServerClient {
   async setPage(
     page: string,
     mdx: string,
-  ): Promise<{ url: string; issues: string[] }> {
+  ): Promise<{ url: string; check: RenderCheck }> {
     return JSON.parse(
       await this.call(`pages/${encodeURIComponent(page)}`, {
         method: "PUT",
         body: JSON.stringify({ mdx }),
       }),
+    );
+  }
+
+  async checkPage(page: string, timeoutMs: number): Promise<RenderCheck> {
+    return JSON.parse(
+      await this.call(
+        `check/${encodeURIComponent(page)}?timeout_ms=${timeoutMs}`,
+        { method: "POST" },
+      ),
     );
   }
 

@@ -18,6 +18,34 @@ test("--oidc-login is an unknown option", async () => {
   }
 });
 
+test("auth/<host> redirects to the issuer for that host, without a token", async () => {
+  const site: Site = { resolve: () => {}, page: () => {} };
+  const server = await startServer(site, {
+    hostname: "127.0.0.1",
+    port: 0,
+    auth: TEST_AUTH,
+    origins: [],
+    loginHost: async (host) => {
+      if (host !== "localhost:53707") throw new Error(`no sign-in for ${host}`);
+      return "https://issuer.example/auth?state=s";
+    },
+  });
+  servers.push(server);
+
+  const ok = await fetch(`${server.url}_n6k/auth/localhost:53707`, {
+    redirect: "manual",
+  });
+  expect(ok.status).toBe(303);
+  expect(ok.headers.get("location")).toBe(
+    "https://issuer.example/auth?state=s",
+  );
+  const unknown = await fetch(`${server.url}_n6k/auth/other:1`, {
+    redirect: "manual",
+  });
+  expect(unknown.status).toBe(502);
+  expect(await unknown.text()).toContain("no sign-in for other:1");
+});
+
 test("login passes returnTo, callback redirects back to it", async () => {
   const site: Site = { resolve: () => {}, page: () => {} };
   const seen: (string | undefined)[][] = [];

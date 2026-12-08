@@ -114,7 +114,7 @@ test("set_page returns the URL as text only without a panel", async () => {
     arguments: { mdx: "# p\n" },
   });
   const text = reply.result?.content?.[0]?.text ?? "";
-  expect(text).toMatch(/^id: [0-9a-z]{12}$/);
+  expect(text).toMatch(/^id: [0-9a-z]{12}\nChecked: MDX builds/);
   const id = setReply(text).id;
   expect(reply.result?.structuredContent).toMatchObject({
     page: id,

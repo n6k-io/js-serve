@@ -20,7 +20,8 @@ import {
   readLock,
 } from "./page-lock";
 import { readBody } from "./query-route";
-import { CALLBACK_PATH } from "./sign-in";
+import { MAX_CHECK_MS } from "./render-report";
+import { AUTH_PREFIX, CALLBACK_PATH } from "./sign-in";
 import {
   invalidatePageCss,
   reloadPage,
@@ -62,6 +63,8 @@ export async function runPageServer(
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
   const tokens = new LoginTokens(saved, log);
+  // Only hosts a sign-in link was handed out for: the route takes no token.
+  const signInUrls = new Map<string, string>();
   const hooks = {
     token: (url: string) => tokens.token(url),
     forget: (url: string) => tokens.forget(url),
@@ -69,8 +72,12 @@ export async function runPageServer(
       tokens.forget(url);
       return saved.remove(scopeOf(url));
     },
-    signInLink: async (url: string) =>
-      (await logins.status(url)) ? logins.start(url, redirectUri()) : undefined,
+    signInLink: async (url: string) => {
+      if (!(await logins.status(url))) return;
+      const host = scopeOf(url);
+      signInUrls.set(host, url);
+      return new URL(AUTH_PREFIX + host, server.url).href;
+    },
   };
   // Without a config, pages have no data sources and the data tools are not served.
   const session =
@@ -129,11 +136,25 @@ export async function runPageServer(
       const page = await site.set(key, mdx);
       await pageData(page);
       invalidatePageCss(page);
-      const issues = await server.check(page);
-      send(res, 200, JSON.stringify({ url: urlOf(key), issues }), json);
+      const check = await server.check(page);
+      send(res, 200, JSON.stringify({ url: urlOf(key), check }), json);
     } catch (err) {
       log.error({ err }, "control route failed");
       send(res, 400, messageOf(err));
+    }
+  };
+
+  const checkPage = async (key: string, url: URL, res: ServerResponse) => {
+    const page = site.page(key);
+    if (!page) return send(res, 404, `no page ${key}`);
+    const waitMs = Number(url.searchParams.get("timeout_ms"));
+    if (!Number.isInteger(waitMs) || waitMs <= 0 || waitMs > MAX_CHECK_MS)
+      return send(res, 400, `timeout_ms: 1 to ${MAX_CHECK_MS}`);
+    try {
+      send(res, 200, JSON.stringify(await server.check(page, waitMs)), json);
+    } catch (err) {
+      log.error({ err }, "control route failed");
+      send(res, 500, messageOf(err));
     }
   };
 
@@ -220,7 +241,9 @@ export async function runPageServer(
         break;
       }
       default: {
-        if (route.startsWith("pages/"))
+        if (route.startsWith("check/"))
+          await checkPage(decodeURIComponent(route.slice(6)), url, res);
+        else if (route.startsWith("pages/"))
           await pageRoute(decodeURIComponent(route.slice(6)), req, res);
         else if (route.startsWith("data/"))
           await dataRoute(route.slice(5), req, res, url);
@@ -241,6 +264,11 @@ export async function runPageServer(
       const url = site.page(key)?.dataSources().data[alias];
       if (!url) throw new Error(`no source ${alias} on page ${key}`);
       return logins.start(url, redirectUri(), returnTo);
+    },
+    loginHost: async (host) => {
+      const url = signInUrls.get(host);
+      if (!url) throw new Error(`no sign-in was asked for ${host}`);
+      return logins.start(url, redirectUri());
     },
     logout: () => logins.logout(),
     callback: (params) => logins.callback(params),

@@ -3,6 +3,7 @@ import type { LoginStatus } from "./oidc";
 import { scopeOf } from "./saved-logins";
 import { REFUSED } from "./auth";
 import {
+  AUTH_PREFIX,
   LOGIN_PREFIX,
   SIGN_IN_CSS,
   SIGN_IN_PREFIX,
@@ -158,6 +159,22 @@ export async function serveLogin(
       page,
       url.searchParams.get("returnTo") ?? undefined,
     );
+    res.writeHead(303, { Location: to, "Cache-Control": "no-store" });
+    res.end();
+  } catch (err) {
+    send(res, 502, messageOf(err));
+  }
+}
+
+export async function serveAuth(
+  options: ServeOptions,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  if (!options.loginHost) return send(res, 404, "sign-in is not offered here");
+  const host = decodeURIComponent(url.pathname.slice(AUTH_PREFIX.length));
+  try {
+    const to = await options.loginHost(host);
     res.writeHead(303, { Location: to, "Cache-Control": "no-store" });
     res.end();
   } catch (err) {

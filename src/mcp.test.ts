@@ -99,6 +99,7 @@ test("mcp adds, stores and removes pages", async () => {
   expect(tools.result?.tools?.map((t) => t.name).toSorted()).toEqual([
     "add_server",
     "attach",
+    "check_page",
     "describe_component",
     "execute",
     "list_catalogs",
@@ -154,9 +155,32 @@ test("mcp adds, stores and removes pages", async () => {
     mdx: '<MetricBase label="x" value={0.5} valueFormat="percent-bad-format" />',
   });
   expect(misformatted.isError).toBe(false);
-  expect(misformatted.text).toContain("Render issues:");
-  expect(misformatted.text).toContain("invalid format: percent-bad-format");
-  await mcp.call("remove_page", { page: setReply(misformatted.text).id });
+  const misId = setReply(misformatted.text).id;
+  expect(misformatted.text).toContain(
+    `Errors (fix and set_page again; for stack traces call check_page("${misId}", <timeout_ms>)):`,
+  );
+  expect(misformatted.text).toContain(
+    "- MetricBase: invalid format: percent-bad-format",
+  );
+  const checked = await mcp.call("check_page", {
+    page: misId,
+    timeout_ms: 2000,
+  });
+  expect(checked.isError).toBe(false);
+  expect(checked.text).toStartWith(`Checked ${misId}: MDX builds`);
+  expect(checked.text).toContain("Component stack:");
+  const short = await mcp.call("check_page", {
+    page: misId,
+    timeout_ms: 2000,
+    stacks: false,
+  });
+  expect(short.text).not.toContain("Component stack:");
+  const missing = await mcp.call("check_page", {
+    page: "nope",
+    timeout_ms: 10,
+  });
+  expect(missing.isError).toBe(true);
+  await mcp.call("remove_page", { page: misId });
 
   const broken = await mcp.call("set_page", { mdx: "<Nope" });
   expect(broken.isError).toBe(true);

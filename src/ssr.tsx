@@ -22,6 +22,7 @@ import { DATA_TIMEOUT_MS, type Engine, type ServerData } from "./server-data";
 import type Root from "./root";
 import { entryUrl, type PageSource } from "./vite-plugin";
 import { messageOf } from "./errors";
+import { CHECK_WAIT_MS } from "./render-report";
 
 const ROOT_DIV = `<div id="root"></div>`;
 
@@ -50,7 +51,33 @@ type Rendered = {
   reads: number;
   failedReads: number;
   pendingReads: number;
+  queryErrors: QueryError[];
+  // Set when every part settled before the wait ran out.
+  settledMs?: number;
 };
+
+export type RenderError = {
+  part?: string;
+  message: string;
+  stack?: string;
+  componentStack?: string;
+};
+
+export type QueryError = { sql: string; message: string };
+
+export type RenderCheck = {
+  // Why the page's data sources are missing, one line each.
+  sources: string[];
+  errors: RenderError[];
+  queryErrors: QueryError[];
+  // One part name per render task still waiting on data.
+  pending: string[];
+  hasData: boolean;
+  waitMs: number;
+  settledMs?: number;
+};
+
+type Collected = { errors: RenderError[]; pending: string[] };
 
 // Without server data: never settles, so data boundaries suspend until the abort hands them to the client.
 // A rejection would instead render as an error row in the markup.
@@ -58,21 +85,26 @@ const pending: Connect = () => new Promise(() => {});
 
 // Reads that failed on the server are left for the client to retry rather than hydrated as errors.
 // `data.error` is @n6k.io/ui's SuspenseReadResult.error: read errors are returned as data, not thrown.
-function succeeded(query: Query): boolean {
-  if (query.state.status !== "success") return false;
+function readError(query: Query): string | undefined {
   const data: unknown = query.state.data;
-  return !(
-    typeof data === "object" &&
+  return typeof data === "object" &&
     data !== null &&
     "error" in data &&
-    data.error
-  );
+    typeof data.error === "string" &&
+    data.error !== ""
+    ? data.error
+    : undefined;
+}
+
+function succeeded(query: Query): boolean {
+  return query.state.status === "success" && readError(query) === undefined;
 }
 
 function countReads(client: QueryClient): {
   reads: number;
   failedReads: number;
   pendingReads: number;
+  queryErrors: QueryError[];
 } {
   const all = client
     .getQueryCache()
@@ -83,12 +115,20 @@ function countReads(client: QueryClient): {
     reads: ok,
     failedReads: reads.length - ok,
     pendingReads: all.filter((q) => q.state.status === "pending").length,
+    queryErrors: reads.flatMap((q) => {
+      const error = readError(q);
+      const sql = q.queryKey[1];
+      return error && typeof sql === "string" ? [{ sql, message: error }] : [];
+    }),
   };
 }
 
-// The innermost component named in React's component stack: `at MetricBase (…)`.
-function componentOf(stack: string | null | undefined): string | undefined {
-  return /^\s*at (\w+)/m.exec(stack ?? "")?.[1];
+// The innermost page component in React's component stack, `at Bounded(Metric) (…)`, else its innermost component.
+function partOf(stack: string | null | undefined): string | undefined {
+  return (
+    /^\s*at Bounded\((\w+)\)/m.exec(stack ?? "")?.[1] ??
+    /^\s*at (\w+)/m.exec(stack ?? "")?.[1]
+  );
 }
 
 const json = (value: unknown) =>
@@ -111,8 +151,8 @@ async function renderPage(
   search: string,
   engine: Engine | undefined,
   waitMs = DATA_TIMEOUT_MS,
-  // Gets each render error as `Component: message`, also when the whole render then fails.
-  errors: string[] = [],
+  // Gets each render error, also when the whole render then fails, and each part the abort cut off.
+  collected?: Collected,
 ): Promise<Rendered> {
   const env = vite.environments.ssr;
   if (!isRunnableDevEnvironment(env))
@@ -129,6 +169,7 @@ async function renderPage(
   const View: typeof PageView = view.PageView;
   const client = newQueryClient();
   const abort = new AbortController();
+  const started = performance.now();
   const stream = await renderToReadableStream(
     <RootView
       page={page.key}
@@ -142,18 +183,28 @@ async function renderPage(
     {
       signal: abort.signal,
       onError: (err, info) => {
-        if (abort.signal.aborted) return;
+        const part = partOf(info?.componentStack);
+        if (abort.signal.aborted) {
+          collected?.pending.push(part ?? "page");
+          return;
+        }
         console.error(`ssr ${page.file}:`, err);
-        const message = messageOf(err);
-        const component = componentOf(info?.componentStack);
-        errors.push(component ? `${component}: ${message}` : message);
+        collected?.errors.push({
+          part,
+          message: messageOf(err),
+          stack: err instanceof Error ? err.stack : undefined,
+          componentStack: info?.componentStack ?? undefined,
+        });
       },
     },
   );
+  let settledMs: number | undefined;
   if (engine) {
     let timer: Timer | undefined;
     await Promise.race([
-      stream.allReady,
+      stream.allReady.then(() => {
+        settledMs = Math.round(performance.now() - started);
+      }),
       new Promise((r) => (timer = setTimeout(r, waitMs))),
     ]);
     clearTimeout(timer);
@@ -163,44 +214,51 @@ async function renderPage(
   const state = engine
     ? serialize(dehydrate(client, { shouldDehydrateQuery: succeeded }))
     : undefined;
-  return { markup, page: json(parsed.data), css, state, ...countReads(client) };
+  return {
+    markup,
+    page: json(parsed.data),
+    css,
+    state,
+    settledMs,
+    ...countReads(client),
+  };
 }
 
-const CHECK_WAIT_MS = 1000;
-
-// What a render with CHECK_WAIT_MS of data shows is wrong with the page, one line each; empty when nothing is.
+// A render of the page given waitMs of data, and what it found.
 export async function checkRender(
   vite: ViteDevServer,
   page: PageSource,
   data: ServerData,
-): Promise<string[]> {
-  const issues: string[] = [];
-  const errors: string[] = [];
+  waitMs = CHECK_WAIT_MS,
+): Promise<RenderCheck> {
+  const check: RenderCheck = {
+    sources: [],
+    errors: [],
+    queryErrors: [],
+    pending: [],
+    hasData: false,
+    waitMs,
+  };
   try {
     const { engine, failures, skipped } = await data.engineFor(
       page.key,
       page.dataSources(),
     );
-    if (skipped) issues.push(`no server data: ${skipped}`);
+    check.hasData = engine !== undefined;
+    if (skipped) check.sources.push(`no server data: ${skipped}`);
     for (const [alias, message] of Object.entries(failures))
-      issues.push(`no data for ${alias}: ${message}`);
-    const { pendingReads } = await renderPage(
-      vite,
-      page,
-      "",
-      engine,
-      CHECK_WAIT_MS,
-      errors,
-    );
-    issues.push(...errors);
-    if (pendingReads > 0)
-      issues.push(
-        `${pendingReads} read(s) still loading after ${CHECK_WAIT_MS / 1000}s; the parts that show them were not checked`,
-      );
+      check.sources.push(`no data for ${alias}: ${message}`);
+    const rendered = await renderPage(vite, page, "", engine, waitMs, check);
+    check.queryErrors = rendered.queryErrors;
+    check.settledMs = rendered.settledMs;
   } catch (err) {
-    issues.push(...(errors.length > 0 ? errors : [messageOf(err)]));
+    if (check.errors.length === 0)
+      check.errors.push({
+        message: messageOf(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      });
   }
-  return issues;
+  return check;
 }
 
 const script = (id: string, body: string) =>
