@@ -4,26 +4,23 @@ import {
   DataError,
   ON_CLOSE,
   ON_TEXT,
+  UNAUTHORIZED,
   bounded,
   openDuckDB,
+  secretSql,
+  sql,
+  within,
   type Created,
   type Row,
   type Texts,
 } from "./data-duckdb";
 import type { Logger } from "./log";
 import { LoginRejected } from "./login-tokens";
-import { extensionUrl } from "./mcp-config";
+import { extensionUrl } from "./n6k-url";
 import { TextTransport } from "./remote-mcp";
 
-export { DataError, RESERVED, type Created } from "./data-duckdb";
-import {
-  UNAUTHORIZED,
-  messageOf,
-  secretSql,
-  sql,
-  within,
-  type Native,
-} from "./ssr-data";
+import { messageOf } from "./errors";
+import type { Native } from "./native";
 
 export type LoginHooks = {
   // Undefined when no login is stored for the server.

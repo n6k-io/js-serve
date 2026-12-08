@@ -7,7 +7,7 @@ import { buildCss } from "./css";
 import { codeOf } from "./errors";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
-export type RootProps = {
+export type DataSources = {
   data: Record<string, string>;
   tokens: Record<string, string>;
   catalogs?: Record<string, string>;
@@ -24,7 +24,7 @@ export type PageSource = {
   file: string;
   layout: string;
   layoutProps: LayoutProps;
-  rootProps: () => RootProps;
+  dataSources: () => DataSources;
 };
 
 const ENTRY = "\0n6k-entry:";
@@ -68,7 +68,7 @@ if (state) hydrate(client, JSON.parse(state.textContent));
 const content = createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page));
 const tree = createElement(
   Root,
-  { page: ${key}, aliases: ${JSON.stringify(Object.keys(page.rootProps().data))}, client },
+  { page: ${key}, aliases: ${JSON.stringify(Object.keys(page.dataSources().data))}, client },
   content,
 );
 const container = document.getElementById("root");
@@ -94,7 +94,7 @@ function realPath(file: string): string {
 }
 
 // Pages live outside SERVE_ROOT and may lack their own node_modules; bare
-// imports retry from SRC_DIR, as esbuild's nodePaths did.
+// imports retry from SRC_DIR.
 function resolveFallback(): Plugin {
   const fromServe = path.join(SRC_DIR, "root.tsx");
   return {

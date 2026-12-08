@@ -1,17 +1,12 @@
-import { RESERVED } from "./data-connections";
-import { DataCore, DataError } from "./data-core";
+import { DataCore } from "./data-core";
+import { DataError, RESERVED, sql } from "./data-duckdb";
 import { csv, describeFunctions, describeTables } from "./data-describe";
 import type { LoginHooks } from "./data-connections";
 import type { Logger } from "./log";
-import {
-  ConfigFile,
-  checkName,
-  extensionUrl,
-  type McpConfig,
-} from "./mcp-config";
-import { messageOf, sql, type Native } from "./ssr-data";
-
-export { sessionData } from "./data-core";
+import { ConfigFile, checkName, type McpConfig } from "./mcp-config";
+import { messageOf } from "./errors";
+import type { Native } from "./native";
+import { extensionUrl, toWsUrl } from "./n6k-url";
 
 const SQL_TIMEOUT_MS = 120_000;
 
@@ -68,9 +63,10 @@ export class DataSession extends DataCore {
     });
   }
 
-  addServer(name: string, url: string): Promise<string> {
+  addServer(name: string, given: string): Promise<string> {
     return this.serial(async () => {
       checkName("server", name);
+      const url = toWsUrl(given, "url");
       const target = extensionUrl(url);
       const config = this.config();
       if (Object.hasOwn(config.servers, name))
@@ -80,7 +76,7 @@ export class DataSession extends DataCore {
       for (const [other, entry] of Object.entries(config.servers))
         if (extensionUrl(entry.url) === target)
           throw new DataError(
-            `${url} is already added as server ${JSON.stringify(other)}; use that name or remove_server it first`,
+            `${given} is already added as server ${JSON.stringify(other)}; use that name or remove_server it first`,
           );
       const next: McpConfig = {
         ...config,

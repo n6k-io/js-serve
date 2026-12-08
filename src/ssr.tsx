@@ -15,7 +15,7 @@ import {
   SUMMARY_ID,
   type ServerRender,
 } from "./request";
-import { DATA_TIMEOUT_MS, type Engine, type ServerData } from "./ssr-data";
+import { DATA_TIMEOUT_MS, type Engine, type ServerData } from "./server-data";
 import type Root from "./root";
 import {
   SSR_STYLE_ATTR,
@@ -128,7 +128,7 @@ async function renderPage(
   const stream = await renderToReadableStream(
     <RootView
       page={page.key}
-      aliases={Object.keys(page.rootProps().data)}
+      aliases={Object.keys(page.dataSources().data)}
       client={client}
       server={engine ?? { connect: pending }}
       search={search}
@@ -177,7 +177,7 @@ export async function checkRender(
   try {
     const { engine, failures, skipped } = await data.engineFor(
       page.key,
-      page.rootProps(),
+      page.dataSources(),
     );
     if (skipped) issues.push(`no server data: ${skipped}`);
     for (const [alias, message] of Object.entries(failures))
@@ -227,7 +227,7 @@ export async function withServerRender(
   try {
     const { engine, failures, skipped } = await data.engineFor(
       page.key,
-      page.rootProps(),
+      page.dataSources(),
     );
     Object.assign(summary, { failures, skipped });
     rendered = await renderPage(vite, page, search, engine);

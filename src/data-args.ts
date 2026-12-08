@@ -1,4 +1,4 @@
-import { wsUrl } from "@n6k.io/runtime/ws-url";
+import { UrlError, toWsUrl } from "./n6k-url";
 
 export const ALIAS = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFAULT_ALIAS = "db";
@@ -6,15 +6,6 @@ const DEFAULT_ALIAS = "db";
 export class DataArgError extends Error {}
 
 export type DataSource = { url: string; catalog: string; token: string };
-
-export function toWsUrl(url: string, source: string): string {
-  if (!/^(wss?|n6ks?):\/\//.test(url)) {
-    throw new DataArgError(
-      `${source}: ${JSON.stringify(url)} is not a n6k(s):// or ws(s):// URL`,
-    );
-  }
-  return wsUrl(url);
-}
 
 function name(value: string, what: string, source: string): string {
   if (!ALIAS.test(value)) {
@@ -46,7 +37,13 @@ function parseFlag(flag: string): Entry {
 function source(entry: Entry, from: string): [string, DataSource] {
   const alias = name(entry.alias, "alias", from);
   const catalog = name(entry.catalog, "catalog", from);
-  const raw = toWsUrl(entry.url, from);
+  let raw: string;
+  try {
+    raw = toWsUrl(entry.url, from);
+  } catch (err) {
+    if (err instanceof UrlError) throw new DataArgError(err.message);
+    throw err;
+  }
   if (!URL.canParse(raw)) {
     throw new DataArgError(
       `${from}: ${JSON.stringify(entry.url)} is not a URL`,

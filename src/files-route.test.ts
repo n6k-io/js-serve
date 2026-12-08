@@ -22,7 +22,7 @@ function siteWith(key: string, text: string): Site {
     layout: "layout.tsx",
     layoutProps: { page: "p", source: sourceUrl(key) },
     title: "P",
-    rootProps: () => ({ data: {}, tokens: {} }),
+    dataSources: () => ({ data: {}, tokens: {} }),
   };
   return { resolve: () => {}, page: (k) => (k === key ? page : undefined) };
 }

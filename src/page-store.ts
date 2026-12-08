@@ -9,7 +9,7 @@ import {
 import { FAVICON, sourceUrl } from "./files-route";
 import { PagesError, name } from "./pages";
 import type { ServedPage, Site } from "./server";
-import type { RootProps } from "./vite-plugin";
+import type { DataSources } from "./vite-plugin";
 import { watchDir } from "./watch";
 
 const FRONTMATTER = /^---\s*\n([\s\S]*?)---\s*\n/;
@@ -64,7 +64,7 @@ export class PageStore implements Site {
     readonly dir: string,
     private readonly layout: string,
     private readonly onChange: (key: string) => void,
-    private readonly sources: () => RootProps,
+    private readonly sources: () => DataSources,
   ) {
     mkdirSync(dir, { recursive: true });
     for (const file of readdirSync(dir)) {
@@ -127,7 +127,7 @@ export class PageStore implements Site {
       file,
       layout: this.layout,
       layoutProps: { page, title, source: sourceUrl(page) },
-      rootProps: this.sources,
+      dataSources: this.sources,
     };
     this.entries.set(page, served);
     return served;

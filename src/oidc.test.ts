@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
-import { OidcError, protectedResourceUrl } from "./oidc";
+import { OidcError, protectedResourceUrl } from "./oidc-grants";
 import {
   REDIRECT,
   dirs,

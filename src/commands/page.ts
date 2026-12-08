@@ -11,7 +11,7 @@ import { PageServerClient } from "../page-server-client";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
 import { stderrLog } from "../log";
 import { SavedLogins, scopeOf } from "../saved-logins";
-import { nativeOrReason } from "../ssr-data";
+import { nativeOrReason } from "../native";
 import {
   reloadPage,
   startServer,
@@ -19,7 +19,7 @@ import {
   type ServedPage,
   type Site,
 } from "../server";
-import type { RootProps } from "../vite-plugin";
+import type { DataSources } from "../vite-plugin";
 import { watchFile } from "../watch";
 import {
   PAGE_SERVER,
@@ -56,7 +56,7 @@ export function registerPage(program: Command): void {
     });
 }
 
-function propsFor(sources: Record<string, DataSource>): RootProps {
+function dataSourcesOf(sources: Record<string, DataSource>): DataSources {
   const entries = Object.entries(sources);
   return {
     data: Object.fromEntries(entries.map(([a, s]) => [a, s.url])),
@@ -112,7 +112,7 @@ async function servePage(
     if (err instanceof DataArgError) usage(err.message);
     throw err;
   }
-  let rootProps = propsFor(data);
+  let sources = dataSourcesOf(data);
   const page: ServedPage = {
     title: path.basename(mdxPath),
     key: "",
@@ -122,7 +122,7 @@ async function servePage(
       page: path.basename(mdxPath, ".mdx"),
       source: sourceUrl(""),
     },
-    rootProps: () => rootProps,
+    dataSources: () => sources,
   };
   const site: Site = {
     resolve: (pathname) => ({ kind: "page", page, rest: pathname }),
@@ -134,7 +134,7 @@ async function servePage(
   const tokenFor = (url: string) =>
     Object.values(data).find((s) => s.url === url && s.token !== "")?.token;
   const core = new DataCore(
-    () => sourcesConfig(rootProps),
+    () => sourcesConfig(sources),
     nativeOrReason(log),
     log,
     {
@@ -166,10 +166,10 @@ async function servePage(
   watchFile(mdxPath, async () => {
     try {
       const nextData = resolveDataFor();
-      const next = propsFor(nextData);
+      const next = dataSourcesOf(nextData);
       data = nextData;
-      if (JSON.stringify(next) === JSON.stringify(rootProps)) return;
-      rootProps = next;
+      if (JSON.stringify(next) === JSON.stringify(sources)) return;
+      sources = next;
       reloadPage(server, "");
       console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
     } catch (err) {

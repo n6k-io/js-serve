@@ -2,10 +2,10 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { codeOf } from "./errors";
+import { SERVER_LOG } from "./log";
 import {
   CONTROL_PREFIX,
   LOCK,
-  LOG,
   alive,
   readLock,
   type LockInfo,
@@ -39,7 +39,7 @@ async function healthy(lock: Running): Promise<boolean> {
 }
 
 function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
-  const log = openSync(LOG, "a");
+  const log = openSync(SERVER_LOG, "a");
   const child = spawn(
     process.execPath,
     [
@@ -85,11 +85,13 @@ export async function findOrStartServer(
       }
     } else if (started && started.exitCode !== null) {
       rmSync(LOCK, { force: true });
-      throw new Error(`page server exited (${started.exitCode}); see ${LOG}`);
+      throw new Error(
+        `page server exited (${started.exitCode}); see ${SERVER_LOG}`,
+      );
     }
     await Bun.sleep(100);
   }
-  throw new Error(`page server did not start within 60s; see ${LOG}`);
+  throw new Error(`page server did not start within 60s; see ${SERVER_LOG}`);
 }
 
 // Asks the page server to shut down and waits until its process has exited.

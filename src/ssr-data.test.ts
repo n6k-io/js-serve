@@ -8,7 +8,7 @@ import { DataCore, sessionData, sourcesConfig } from "./data-core";
 import { SRC_DIR } from "./paths";
 import { STATE_ID, SUMMARY_ID, type ServerRender } from "./request";
 import { startServer, type ServedPage, type Server } from "./server";
-import { nativeOrReason } from "./ssr-data";
+import { nativeOrReason } from "./native";
 
 const N6KD = Bun.which("n6kd");
 const PORT = 20_000 + Math.floor(Math.random() * 20_000);
@@ -59,7 +59,7 @@ beforeAll(async () => {
     file,
     layout: path.join(SRC_DIR, "layouts", "default.tsx"),
     layoutProps: { page: "sales", source: "/_n6k/source/" },
-    rootProps: () => ({
+    dataSources: () => ({
       data: {
         db: `ws://127.0.0.1:${PORT}/ws`,
         typo: `ws://127.0.0.1:${PORT}/ws`,
@@ -70,7 +70,7 @@ beforeAll(async () => {
   };
   const log = pino({ level: "silent" });
   const core = new DataCore(
-    () => sourcesConfig(page.rootProps()),
+    () => sourcesConfig(page.dataSources()),
     nativeOrReason(log),
     log,
     {

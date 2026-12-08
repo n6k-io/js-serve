@@ -1,5 +1,6 @@
 import path from "node:path";
 import { codeOf } from "./errors";
+import { UrlError, extensionUrl, toWsUrl } from "./n6k-url";
 import {
   chmodSync,
   existsSync,
@@ -24,22 +25,6 @@ export function checkName(kind: string, name: string): void {
     throw new ConfigError(
       `${kind} name ${JSON.stringify(name)} must match ${NAME}`,
     );
-}
-
-// A configured ws(s)://host[:port][/prefix]/ws as the n6k(s):// URL n6k_connect dials; it adds the /ws.
-export function extensionUrl(wsUrl: string): string {
-  let url: URL;
-  try {
-    url = new URL(wsUrl);
-  } catch {
-    throw new ConfigError(`server url ${JSON.stringify(wsUrl)}: not a URL`);
-  }
-  const scheme = { "ws:": "n6k", "wss:": "n6ks" }[url.protocol];
-  if (!scheme)
-    throw new ConfigError(`server url ${wsUrl} must be ws:// or wss://`);
-  if (!url.pathname.endsWith("/ws"))
-    throw new ConfigError(`server url ${wsUrl} must end in /ws`);
-  return `${scheme}://${url.host}${url.pathname.slice(0, -3)}${url.search}`;
 }
 
 function mapping(value: unknown, what: string): Record<string, unknown> {
@@ -75,7 +60,10 @@ export function parseConfig(text: string, file: string): McpConfig {
       mapping(top.servers, "servers"),
     )) {
       checkName("server", name);
-      const url = field(value, "url", `server ${name}`);
+      const url = toWsUrl(
+        field(value, "url", `server ${name}`),
+        `server ${name}`,
+      );
       extensionUrl(url);
       config.servers[name] = { url };
     }
@@ -92,7 +80,8 @@ export function parseConfig(text: string, file: string): McpConfig {
       };
     }
   } catch (err) {
-    if (err instanceof ConfigError) throw new ConfigError(at(err.message));
+    if (err instanceof ConfigError || err instanceof UrlError)
+      throw new ConfigError(at(err.message));
     throw err;
   }
   return config;

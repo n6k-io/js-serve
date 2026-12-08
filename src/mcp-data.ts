@@ -50,7 +50,9 @@ export function registerData(
         name: z.string().describe("name for the server"),
         url: z
           .string()
-          .describe("the server's WebSocket endpoint, as ws://host:port/ws"),
+          .describe(
+            "the server, as n6k://host[:port] (n6ks:// for TLS) or its WebSocket endpoint ws://host:port/ws",
+          ),
       }),
     },
     ({ name, url }) => synced(pages.addServer(name, url)),

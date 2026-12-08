@@ -10,8 +10,6 @@ import {
 } from "./oidc-grants";
 import { SavedLogins, scopeOf } from "./saved-logins";
 
-export { OidcError, protectedResourceUrl } from "./oidc-grants";
-
 const PENDING_MS = 10 * 60_000;
 
 export type LoginStatus = { issuer: string; signedIn: boolean };

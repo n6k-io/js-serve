@@ -5,7 +5,7 @@ import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
 import { ConnectionPool } from "./page-query";
 import { EXTENSION_DIR } from "./paths";
 import type { TextTransport } from "./remote-mcp";
-import { LOCKDOWN, sql } from "./ssr-data";
+import { DATA_TIMEOUT_MS } from "./server-data";
 
 export type Created = {
   // A query or execute from the agent gets a connection of its own from here.
@@ -135,3 +135,35 @@ export async function openDuckDB(
   }
   return { connect: () => instance.connect(), pool, conn, sender, dispose };
 }
+
+// Pages send any SQL here. No local files, HTTP/S3/GCS/R2/Hugging Face, extension
+// loads or setting changes; n6k connections, their redials and TEMP secrets still
+// work. The filesystem names are those the built-in httpfs registers.
+export const LOCKDOWN = [
+  "SET disabled_filesystems = 'LocalFileSystem,HTTPFileSystem,S3FileSystem,HuggingFaceFileSystem'",
+  "SET autoinstall_known_extensions = false",
+  "SET autoload_known_extensions = false",
+  "SET lock_configuration = true",
+];
+
+export const sql = (s: string) => `'${s.replaceAll("'", "''")}'`;
+
+// An in-memory access token for every n6k URL under scope; a newer one replaces it.
+export function secretSql(scope: string, token: string): string {
+  const name = `n6k_${Bun.hash(scope).toString(36)}`;
+  return `CREATE OR REPLACE SECRET ${name} (TYPE n6k, TOKEN ${sql(token)}, SCOPE ${sql(scope)})`;
+}
+
+export function within<T>(promise: Promise<T>, what: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) =>
+      setTimeout(
+        () => reject(new Error(`${what}: timed out`)),
+        DATA_TIMEOUT_MS,
+      ),
+    ),
+  ]);
+}
+
+export const UNAUTHORIZED = "unauthorized";

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { extensionUrl, parseConfig } from "./mcp-config";
+import { parseConfig } from "./mcp-config";
+import { extensionUrl } from "./n6k-url";
 
 test("parses servers and aliases", () => {
   expect(

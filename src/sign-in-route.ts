@@ -14,8 +14,8 @@ import {
   type SignIn,
 } from "./sign-in";
 import { send, type ServeOptions, type Site } from "./server";
-import type { ServerData } from "./ssr-data";
-import type { RootProps } from "./vite-plugin";
+import type { ServerData } from "./server-data";
+import type { DataSources } from "./vite-plugin";
 
 const CHECK_TIMEOUT_MS = 10_000;
 const HTML = { "Content-Type": "text/html; charset=utf-8" };
@@ -48,12 +48,12 @@ async function checked(
 // missing sign-in is reported.
 export async function signInsNeeded(
   options: ServeOptions,
-  props: RootProps,
+  sources: DataSources,
 ): Promise<SignIn[]> {
   const byServer = new Map<string, SignIn>();
   await Promise.all(
-    Object.entries(props.data).map(async ([alias, ws]) => {
-      if (props.tokens[alias]) return;
+    Object.entries(sources.data).map(async ([alias, ws]) => {
+      if (sources.tokens[alias]) return;
       const status = await checked(options, ws);
       const server = scopeOf(ws);
       if (status && !status.signedIn && !byServer.has(server))
@@ -106,7 +106,7 @@ export async function serveSignIns(
   const key = decodeURIComponent(pathname.slice(SIGN_IN_PREFIX.length));
   const served = site.page(key);
   if (!served) return send(res, 404, `no page ${key}`);
-  const signIns = await signInsNeeded(options, served.rootProps());
+  const signIns = await signInsNeeded(options, served.dataSources());
   send(res, 200, JSON.stringify(signIns), {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
@@ -125,16 +125,16 @@ export async function serveStatus(
   const key = decodeURIComponent(pathname.slice(STATUS_PREFIX.length));
   const served = site.page(key);
   if (!served) return send(res, 404, `no page ${key}`);
-  const props = served.rootProps();
-  const { failures, skipped } = await data.engineFor(key, props);
+  const sources = served.dataSources();
+  const { failures, skipped } = await data.engineFor(key, sources);
   const statuses = await Promise.all(
-    Object.entries(props.data)
-      .filter(([alias]) => !props.tokens[alias])
+    Object.entries(sources.data)
+      .filter(([alias]) => !sources.tokens[alias])
       .map(([, ws]) => checked(options, ws)),
   );
   const status: PageStatus = {
     failures: skipped
-      ? Object.fromEntries(Object.keys(props.data).map((a) => [a, skipped]))
+      ? Object.fromEntries(Object.keys(sources.data).map((a) => [a, skipped]))
       : failures,
     signedIn: statuses.some((s) => s?.signedIn === true),
   };

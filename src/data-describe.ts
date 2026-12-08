@@ -1,6 +1,6 @@
 import type { DuckDBResultReader } from "@duckdb/node-api";
 import type { Catalog } from "./remote-mcp";
-import { sql } from "./ssr-data";
+import { sql } from "./data-duckdb";
 
 type Query = (sql: string) => Promise<Record<string, unknown>[]>;
 

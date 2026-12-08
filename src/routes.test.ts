@@ -67,7 +67,7 @@ function gatedSite(): Site {
     layout: "layout.tsx",
     layoutProps: { page: "p", source: "/_n6k/source/p" },
     title: "P",
-    rootProps: () => ({
+    dataSources: () => ({
       data: {
         a: "ws://one/ws",
         b: "ws://one/ws",

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { TAG, type QueryReply } from "./query-wire";
 import { REFUSED } from "./isolation";
-import type { ServerData } from "./ssr-data";
+import type { ServerData } from "./server-data";
 import { send, type Site } from "./server";
 
 function encodeValue(value: unknown): unknown {
@@ -37,7 +37,10 @@ export async function serveQuery(
   const page = site.page(decodeURIComponent(key));
   if (!page) return send(res, 404, `no page ${key}`);
   const sql = await readBody(req);
-  const { engine, skipped } = await data.engineFor(page.key, page.rootProps());
+  const { engine, skipped } = await data.engineFor(
+    page.key,
+    page.dataSources(),
+  );
   if (!engine) return send(res, 503, skipped ?? `${page.key}: no data sources`);
   const conn = await engine.connect();
   try {

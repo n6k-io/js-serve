@@ -1,4 +1,4 @@
-import { DataArgError, toWsUrl } from "./data-args";
+import { UrlError, toWsUrl } from "./n6k-url";
 import { SavedLogins, scopeOf } from "./saved-logins";
 
 export class LogoutError extends Error {}
@@ -30,7 +30,7 @@ export async function logout(
   try {
     url = toWsUrl(server, "logout");
   } catch (err) {
-    if (err instanceof DataArgError) throw new LogoutError(err.message);
+    if (err instanceof UrlError) throw new LogoutError(err.message);
     throw err;
   }
   if (!URL.canParse(url)) throw new LogoutError(`${server}: not a URL`);

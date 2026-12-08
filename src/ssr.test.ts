@@ -24,7 +24,7 @@ beforeAll(() => {
     file,
     layout: path.join(SRC_DIR, "layouts", "default.tsx"),
     layoutProps: { page: "hello", source: "/_n6k/source/" },
-    rootProps: () => ({
+    dataSources: () => ({
       data: { db: "ws://127.0.0.1:9/ws" },
       tokens: { db: "" },
     }),

@@ -219,5 +219,5 @@ test("--config names the config file; a bad one is reported", async () => {
   const listed = await mcp.call("list_servers");
   expect(listed.isError).toBe(true);
   expect(listed.text).toContain(file);
-  expect(listed.text).toContain("must be ws:// or wss://");
+  expect(listed.text).toContain("is not a n6k(s):// or ws(s):// URL");
 }, 60_000);

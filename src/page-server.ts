@@ -1,10 +1,11 @@
 import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "./data-routes";
-import { DataSession, sessionData } from "./data-session";
+import { sessionData } from "./data-core";
+import { DataSession } from "./data-session";
 import { DEFAULT_LAYOUT, mcpConfigFile, mcpPagesDir } from "./paths";
 import { PageStore } from "./page-store";
-import { nativeOrReason } from "./ssr-data";
+import { nativeOrReason } from "./native";
 import { OidcLogins } from "./oidc";
 import { SERVER_LOG, openLog } from "./log";
 import { LoginTokens } from "./login-tokens";
@@ -232,7 +233,7 @@ export async function runPageServer(
     signIn: (url) => logins.status(url),
     log,
     login: async (alias, key, returnTo) => {
-      const url = site.page(key)?.rootProps().data[alias];
+      const url = site.page(key)?.dataSources().data[alias];
       if (!url) throw new Error(`no source ${alias} on page ${key}`);
       return logins.start(url, redirectUri(), returnTo);
     },

@@ -3,7 +3,7 @@ import type { DataSession } from "./data-session";
 import type { Logger } from "./log";
 import { readBody } from "./query-route";
 import { send } from "./server";
-import { messageOf } from "./ssr-data";
+import { messageOf } from "./errors";
 
 type ServerBody = { name: string; url: string };
 type AttachBody = { server: string; catalog: string; alias?: string };

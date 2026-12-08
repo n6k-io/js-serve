@@ -1,4 +1,4 @@
-import { LOG } from "../page-lock";
+import { SERVER_LOG } from "../log";
 import {
   clientCount,
   findOrStartServer,
@@ -32,7 +32,7 @@ function describe(lock: Running, clients?: string): string[] {
     ["url", lock.url],
     ["version", lock.version],
     ["config", lock.config ?? "unknown"],
-    ["log", LOG],
+    ["log", SERVER_LOG],
     ["pages", lock.pagesDir ?? "unknown"],
     ["layout", lock.layout ?? "unknown"],
   ];

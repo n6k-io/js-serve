@@ -4,7 +4,6 @@ import { codeOf } from "./errors";
 import { STATE_DIR } from "./paths";
 
 export const LOCK = path.join(STATE_DIR, "server.lock");
-export { SERVER_LOG as LOG } from "./log";
 export const CONTROL_PREFIX = "/_n6k/control/";
 // The page server writes a line this often on each held connection.
 export const PING_MS = 10_000;

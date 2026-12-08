@@ -1,26 +1,15 @@
 import { serverN6k } from "@n6k.io/db";
-import {
-  DataConnections,
-  DataError,
-  type Created,
-  type LoginHooks,
-} from "./data-connections";
+import { DataConnections, type LoginHooks } from "./data-connections";
+import { DataError, sql, type Created } from "./data-duckdb";
+import { messageOf } from "./errors";
 import { DataRemotes } from "./data-remotes";
 import type { Logger } from "./log";
 import type { McpConfig } from "./mcp-config";
 import { timed } from "./page-query";
-import {
-  messageOf,
-  sql,
-  type Engine,
-  type Lookup,
-  type Native,
-  type ServerData,
-} from "./ssr-data";
+import type { Native } from "./native";
+import type { Engine, Lookup, ServerData } from "./server-data";
 import type { RemoteListing, RemoteServer } from "./remote-mcp";
-import type { RootProps } from "./vite-plugin";
-
-export { DataError } from "./data-connections";
+import type { DataSources } from "./vite-plugin";
 
 const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -67,7 +56,7 @@ export class DataCore {
   }
 
   // Pages read through these; a broken config is an error on every page.
-  sources(): RootProps {
+  sources(): DataSources {
     const config = this.config();
     const entries = Object.entries(config.aliases);
     return {
@@ -241,10 +230,10 @@ export class DataCore {
 }
 
 // A fixed set of sources, as `n6k-serve page` reads them: one server per URL.
-export function sourcesConfig(props: RootProps): McpConfig {
+export function sourcesConfig(sources: DataSources): McpConfig {
   const config: McpConfig = { servers: {}, aliases: {} };
   const names = new Map<string, string>();
-  for (const [alias, url] of Object.entries(props.data)) {
+  for (const [alias, url] of Object.entries(sources.data)) {
     let server = names.get(url);
     if (server === undefined) {
       server = `${new URL(url).host.replaceAll(/[^\w-]/g, "_")}_${names.size}`;
@@ -253,7 +242,7 @@ export function sourcesConfig(props: RootProps): McpConfig {
     }
     config.aliases[alias] = {
       server,
-      catalog: props.catalogs?.[alias] ?? alias,
+      catalog: sources.catalogs?.[alias] ?? alias,
     };
   }
   return config;

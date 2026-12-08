@@ -1,6 +1,6 @@
 import { secretDir } from "./paths";
-import { openInstance } from "./data-duckdb";
-import { loadNative, sql, type Native } from "./ssr-data";
+import { openInstance, sql } from "./data-duckdb";
+import { loadNative, type Native } from "./native";
 
 const unsafe = /[^A-Za-z0-9_]/g;
 

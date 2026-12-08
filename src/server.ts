@@ -29,7 +29,7 @@ import { checkRender } from "./ssr";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
-import { NO_DATA, type ServerData } from "./ssr-data";
+import { NO_DATA, type ServerData } from "./server-data";
 import { stderrLogger } from "./vite-log";
 import {
   RELOAD_EVENT,

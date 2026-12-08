@@ -4,3 +4,6 @@ export function codeOf(err: unknown): string | undefined {
     ? String(err.code)
     : undefined;
 }
+
+export const messageOf = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);

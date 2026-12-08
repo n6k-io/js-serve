@@ -4,7 +4,7 @@ import { REFUSED } from "./isolation";
 import { send, type ServeOptions, type Site } from "./server";
 import { loginPage, signInsNeeded } from "./sign-in-route";
 import { shell, withServerRender } from "./ssr";
-import type { ServerData } from "./ssr-data";
+import type { ServerData } from "./server-data";
 
 export async function serveSite(
   vite: ViteDevServer,
@@ -32,7 +32,7 @@ export async function serveSite(
     send(res, 403, REFUSED);
     return true;
   }
-  const signIns = await signInsNeeded(options, resolved.page.rootProps());
+  const signIns = await signInsNeeded(options, resolved.page.dataSources());
   if (signIns.length > 0) {
     send(res, 200, loginPage(signIns, resolved.page.key, url.href), html);
     return true;
