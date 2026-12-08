@@ -1,7 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { CloudAlert, CloudCheck, LoaderCircle } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useDuckDB } from "@n6k.io/ui/duckdb";
 import {
   Popover,
   PopoverContent,
@@ -24,8 +23,6 @@ const RANK: Record<Level, number> = {
 const DATA: Record<DataState, { level: Level; detail: string }> = {
   connected: { level: "ok", detail: "connected" },
   connecting: { level: "pending", detail: "connecting…" },
-  reconnecting: { level: "warn", detail: "reconnecting…" },
-  disconnected: { level: "error", detail: "disconnected" },
   error: { level: "error", detail: "error" },
 };
 
@@ -97,12 +94,6 @@ function serverRow(render: ServerRender): Row {
 
 function useRows(): Row[] {
   const render = useServerRender();
-  const { status, error } = useDuckDB();
-  const engine: Row = {
-    label: "DuckDB",
-    level: status === "ready" ? "ok" : status === "error" ? "error" : "pending",
-    detail: error ?? (status === "ready" ? "ready" : "starting…"),
-  };
   const data = Object.entries(useDataStatus()).map(([alias, state]): Row => ({
     label: alias,
     ...DATA[state],
@@ -111,10 +102,9 @@ function useRows(): Row[] {
   if (data.length === 0)
     return [
       ...server,
-      engine,
       { label: "Data", level: "none", detail: "no data sources attached" },
     ];
-  return [...server, engine, ...data];
+  return [...server, ...data];
 }
 
 export function Status() {

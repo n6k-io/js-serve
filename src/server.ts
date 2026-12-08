@@ -1,7 +1,6 @@
 import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Plugin, type ViteDevServer } from "vite";
-import { bundleN6kDuckDB } from "@n6k.io/build/vite";
 import {
   SOURCE_PREFIX,
   serveFavicon,
@@ -198,12 +197,7 @@ export async function startServer(
     appType: "custom",
     clearScreen: false,
     customLogger: stderrLogger(),
-    // @n6k.io/runtime's index imports its browser DuckDB root, which needs the bundle module.
-    plugins: [
-      routes(site, options, data),
-      bundleN6kDuckDB(),
-      ...n6kServePlugins(site.page),
-    ],
+    plugins: [routes(site, options, data), ...n6kServePlugins(site.page)],
     resolve: N6K_RESOLVE,
     optimizeDeps: N6K_OPTIMIZE_DEPS,
     server: {

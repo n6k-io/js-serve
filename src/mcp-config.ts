@@ -103,10 +103,7 @@ function loadConfig(file: string): McpConfig {
   return parseConfig(readFileSync(file, "utf8"), file);
 }
 
-async function saveConfig(
-  file: string,
-  config: McpConfig,
-): Promise<void> {
+async function saveConfig(file: string, config: McpConfig): Promise<void> {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   await Bun.write(file, Bun.YAML.stringify(config, null, 2));
   chmodSync(file, 0o600);

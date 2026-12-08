@@ -1,16 +1,14 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { WsStatus } from "@n6k.io/db";
 import {
   DuckDBProvider,
   QueryProvider,
   type Connect,
   type MetadataFns,
 } from "@n6k.io/ui/duckdb";
-import { DuckDBConnectionGuard } from "@n6k.io/runtime";
 import type { QueryClient } from "@tanstack/react-query";
 import { SearchContext } from "./request";
 
-export type DataState = WsStatus | "connecting";
+export type DataState = "connecting" | "connected" | "error";
 
 const DataStatusContext = createContext<Record<string, DataState>>({});
 const SignOutContext = createContext<(() => void) | undefined>(undefined);
@@ -45,9 +43,7 @@ export function DataTree({
       <DuckDBProvider connect={connect} metadataFns={metadataFns}>
         <DataStatusContext value={status}>
           <SignOutContext value={signOut}>
-            <SearchContext value={search}>
-              <DuckDBConnectionGuard>{children}</DuckDBConnectionGuard>
-            </SearchContext>
+            <SearchContext value={search}>{children}</SearchContext>
           </SignOutContext>
         </DataStatusContext>
       </DuckDBProvider>
