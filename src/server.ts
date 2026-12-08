@@ -7,6 +7,7 @@ import {
   serveFont,
   serveSource,
 } from "./files-route";
+import { invalidateCss } from "./css";
 import { crossSite } from "./isolation";
 import type { Logger } from "./log";
 import type { LoginStatus } from "./oidc";
@@ -196,7 +197,7 @@ export async function startServer(
     publicDir: false,
     appType: "custom",
     clearScreen: false,
-    customLogger: stderrLogger(),
+    customLogger: stderrLogger("info"),
     plugins: [routes(site, options, data), ...n6kServePlugins(site.page)],
     resolve: N6K_RESOLVE,
     optimizeDeps: N6K_OPTIMIZE_DEPS,
@@ -254,7 +255,9 @@ export async function checkPage(
 ): Promise<void> {
   const client = server.vite.environments.client;
   const { moduleGraph } = client;
-  for (const mod of moduleGraph.getModulesByFile(realpathSync(page.file)) ?? [])
+  const file = realpathSync(page.file);
+  invalidateCss(file);
+  for (const mod of moduleGraph.getModulesByFile(file) ?? [])
     moduleGraph.invalidateModule(mod);
   const seen = new Set<string>();
   const visit = async (url: string): Promise<void> => {

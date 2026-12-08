@@ -1,10 +1,8 @@
 import path from "node:path";
-import { realpathSync } from "node:fs";
 import type { Plugin, PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import { compileN6kMdx } from "@n6k.io/build/pipeline";
-import { buildCss } from "./css";
-import { codeOf } from "./errors";
+import { cssReads, invalidateCss, pageCss } from "./css";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
 export type DataSources = {
@@ -83,16 +81,6 @@ import.meta.hot?.on(${JSON.stringify(RELOAD_EVENT)}, (key) => {
 `;
 }
 
-// Vite reports watcher events against real paths.
-function realPath(file: string): string {
-  try {
-    return realpathSync(file);
-  } catch (err) {
-    if (codeOf(err) === "ENOENT") return file;
-    throw err;
-  }
-}
-
 // Pages live outside SERVE_ROOT and may lack their own node_modules; bare
 // imports retry from SRC_DIR.
 function resolveFallback(): Plugin {
@@ -148,22 +136,18 @@ function pages(page: (key: string) => PageSource | undefined): Plugin {
       if (id.startsWith(ENTRY)) return entryModule(find(keyOf(id, ENTRY)));
       if (id.startsWith(CSS)) {
         const { file, layout } = find(keyOf(id, CSS));
-        return buildCss(file, layout);
+        return pageCss(file, layout);
       }
     },
     hotUpdate({ file, modules }) {
+      invalidateCss(file);
       if (this.environment.name !== "client") return;
       const graph = this.environment.moduleGraph;
       const css = [...graph.idToModuleMap.values()].filter((mod) => {
         if (!mod.id?.startsWith(CSS)) return false;
         const source = page(keyOf(mod.id, CSS));
         return (
-          source !== undefined &&
-          (realPath(source.file) === file ||
-            realPath(source.layout) === file ||
-            file.startsWith(
-              path.join(realPath(path.dirname(source.layout)), path.sep),
-            ))
+          source !== undefined && cssReads(source.file, source.layout, file)
         );
       });
       if (css.length === 0) return;

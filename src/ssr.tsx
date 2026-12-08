@@ -1,11 +1,11 @@
 import path from "node:path";
 import type { ComponentType, ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
-import type { ViteDevServer } from "vite";
+import { isRunnableDevEnvironment, type ViteDevServer } from "vite";
 import { dehydrate, type Query, type QueryClient } from "@tanstack/react-query";
 import type { Connect } from "@n6k.io/ui/duckdb";
 import { SUSPENSE_READ_KIND } from "@n6k.io/ui/lib/duckdb/query-keys";
-import { buildCss } from "./css";
+import { pageCss } from "./css";
 import { FAVICON } from "./files-route";
 import { SRC_DIR } from "./paths";
 import { newQueryClient } from "./query-client";
@@ -114,11 +114,14 @@ async function renderPage(
   // Gets each render error as `Component: message`, also when the whole render then fails.
   errors: string[] = [],
 ): Promise<Rendered> {
+  const env = vite.environments.ssr;
+  if (!isRunnableDevEnvironment(env))
+    throw new Error("vite: the ssr environment cannot run modules");
   const [root, layout, mdx, css] = await Promise.all([
-    vite.ssrLoadModule(path.join(SRC_DIR, "root.tsx")),
-    vite.ssrLoadModule(page.layout),
-    vite.ssrLoadModule(page.file),
-    buildCss(page.file, page.layout),
+    env.runner.import(path.join(SRC_DIR, "root.tsx")),
+    env.runner.import(page.layout),
+    env.runner.import(page.file),
+    pageCss(page.file, page.layout),
   ]);
   const RootView: typeof Root = root.default;
   const Layout: ComponentType<LayoutProps & { children: ReactNode }> =
