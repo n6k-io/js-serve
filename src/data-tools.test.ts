@@ -122,7 +122,7 @@ test.skipIf(!N6KD)(
     const after = await next.call("list_pages");
     const [{ url }] = JSON.parse(after.text) as { url: string }[];
     const reread = await httpConnection(
-      new URL(`${QUERY_PREFIX}p`, url).href,
+      new URL(`${QUERY_PREFIX}${page.id}`, url).href,
     ).query("SELECT count(*) AS n FROM memory.main.t");
     expect(reread.toArray()[0]?.toJSON()).toEqual({ n: 3n });
 

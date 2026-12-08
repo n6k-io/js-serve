@@ -220,8 +220,10 @@ test.skipIf(!N6KD)(
     expect(aliased.text).toContain("db.main.big: id BIGINT, pad VARCHAR");
     const attached = await mcp.call("set_page", { mdx: "# Big\n" });
     expect(attached.isError).toBe(false);
-    const big = setReply(attached.text);
-    const url = new URL(`${QUERY_PREFIX}${big.id}`, big.url).href;
+    const { id: big } = setReply(attached.text);
+    const listed = await mcp.call("list_pages");
+    const [{ url: page }] = JSON.parse(listed.text) as { url: string }[];
+    const url = new URL(`${QUERY_PREFIX}${big}`, page).href;
 
     const cors = await fetch(url, {
       method: "POST",
@@ -239,7 +241,7 @@ test.skipIf(!N6KD)(
     expect(rows[99_999]?.id).toBe(99_999n);
 
     expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
-    const missing = await fetch(new URL(`${QUERY_PREFIX}nope`, big.url), {
+    const missing = await fetch(new URL(`${QUERY_PREFIX}nope`, page), {
       method: "POST",
       body: "SELECT 1",
     });

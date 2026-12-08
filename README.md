@@ -91,9 +91,9 @@ claude mcp add n6k-serve -- bunx @n6k.io/serve mcp --port 4000
 Every `mcp` process, from any host or chat, uses one shared page server. The
 first one starts it and records its port in `${XDG_STATE_HOME:-~/.local/state}/n6k/mcp/server.lock`; the
 others find it there. It shuts down 30 s after the last `mcp` process exits.
-Pages are stored in `${XDG_DATA_HOME:-~/.local/share}/n6k/mcp/pages/<page>.mdx` and persist across restarts;
-each page's data sources come from its `attach:` frontmatter (`set_page`'s
-`attach` argument writes it). Pages are served at `/<page>/` with CORS `*`.
+`set_page` gives each new page a random id (`page: <id>` replaces that page).
+Pages are stored in `${XDG_DATA_HOME:-~/.local/share}/n6k/mcp/pages/<id>.mdx` and persist across restarts;
+every page reads the aliases attached with `attach`. Pages are served at `/<id>/` with CORS `*`.
 In hosts that support MCP Apps, `set_page` and `show_page` show the page in
 the side panel. `--no-app` leaves out the panel (no `ui://` resource, no
 `show_page`; `set_page` returns the URL); `--app` keeps it whatever the host
