@@ -8,6 +8,7 @@ import {
   tempHome,
   type Mcp,
   setReply,
+  tokenHeader,
 } from "./mcp-harness";
 import { QUERY_PREFIX, httpConnection } from "./query-wire";
 
@@ -137,6 +138,7 @@ test.skipIf(!N6KD)(
     const page = setReply(reply.text);
     const rows = await httpConnection(
       new URL(`${QUERY_PREFIX}${page.id}`, page.url).href,
+      tokenHeader(page.url),
     ).query("SELECT count(*) AS n FROM memory.main.t");
     expect(rows.toArray()[0]?.toJSON()).toEqual({ n: 3n });
 
@@ -150,6 +152,7 @@ test.skipIf(!N6KD)(
     const [{ url }] = JSON.parse(after.text) as { url: string }[];
     const reread = await httpConnection(
       new URL(`${QUERY_PREFIX}${page.id}`, url).href,
+      tokenHeader(url),
     ).query("SELECT count(*) AS n FROM memory.main.t");
     expect(reread.toArray()[0]?.toJSON()).toEqual({ n: 3n });
 
@@ -206,6 +209,43 @@ test.skipIf(!N6KD)(
     expect(added.isError).toBe(false);
     const catalogs = await mcp.call("list_catalogs", { server: "locked" });
     expect(catalogs.text).toBe("memory");
+  },
+  120_000,
+);
+
+const SLOW =
+  "SELECT sum(hash(i)) AS n FROM range(400000000) r(i), memory.main.t";
+
+test.skipIf(!N6KD)(
+  "set_page names slow parts and query errors; check_page waits for the slow ones",
+  async () => {
+    const dir = home();
+    const mcp = started(dir);
+    await mcp.init();
+    await mcp.call("add_server", { name: "gw", url: URL_WS });
+    await mcp.call("attach", { server: "gw", catalog: "memory" });
+
+    const set = await mcp.call("set_page", {
+      mdx: [
+        `<Metric label="Rows" query="SELECT count(*) AS n FROM memory.main.t" value="sum(n)" />`,
+        `<Metric label="Slow" query="${SLOW}" value="sum(n)" />`,
+        `<Table query="SELECT flg FROM memory.main.t" />`,
+      ].join("\n\n"),
+    });
+    expect(set.isError).toBe(false);
+    const { id } = setReply(set.text);
+    expect(set.text).toContain(
+      `Still loading after 1000ms: Metric. To check them, call check_page("${id}", <timeout_ms>).`,
+    );
+    expect(set.text).toMatch(/- query: .*flg/);
+
+    const checked = await mcp.call("check_page", {
+      page: id,
+      timeout_ms: 60_000,
+    });
+    expect(checked.text).not.toContain("Still loading");
+    expect(checked.text).toMatch(/parts rendered with their data in \d+ms/);
+    expect(checked.text).toMatch(/- query: .*flg/);
   },
   120_000,
 );

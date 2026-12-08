@@ -7,6 +7,7 @@ import pino from "pino";
 import { DataCore, sessionData, sourcesConfig } from "./data-core";
 import { SRC_DIR } from "./paths";
 import { STATE_ID, SUMMARY_ID, type ServerRender } from "./request";
+import { ROOT, TEST_AUTH } from "./auth-kit";
 import { startServer, type ServedPage, type Server } from "./server";
 import { nativeOrReason } from "./native";
 
@@ -85,7 +86,13 @@ beforeAll(async () => {
       resolve: () => ({ kind: "page", page, rest: "/" }),
       page: (key) => (key === "" ? page : undefined),
     },
-    { hostname: "127.0.0.1", port: 0, origins: [], data: sessionData(core) },
+    {
+      hostname: "127.0.0.1",
+      port: 0,
+      origins: [],
+      auth: TEST_AUTH,
+      data: sessionData(core),
+    },
   );
 }, 60_000);
 
@@ -98,7 +105,9 @@ afterAll(async () => {
 test.skipIf(!N6KD)(
   "renders server data and embeds the query cache, despite another source failing to attach",
   async () => {
-    const html = await fetch(server!.url).then((r) => r.text());
+    const html = await fetch(server!.url, { headers: ROOT }).then((r) =>
+      r.text(),
+    );
     const root = html.slice(html.indexOf(`<div id="root">`));
     expect(root).toContain("13.5");
     const state = new RegExp(

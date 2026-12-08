@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { ViteDevServer } from "vite";
-import { REFUSED } from "./isolation";
-import { send, type ServeOptions, type Site } from "./server";
+import { ANY_PAGE, REFUSED } from "./auth";
+import { send, type Refused, type Serving, type Site } from "./server";
 import { loginPage, signInsNeeded } from "./sign-in-route";
 import { shell, withServerRender } from "./ssr";
 import type { ServerData } from "./server-data";
@@ -9,27 +9,31 @@ import type { ServerData } from "./server-data";
 export async function serveSite(
   vite: ViteDevServer,
   site: Site,
-  options: ServeOptions,
+  options: Serving,
   res: ServerResponse,
   url: URL,
-  refused: () => boolean,
+  refused: Refused,
   data: ServerData,
+  port: number,
 ): Promise<boolean> {
   const { pathname } = url;
   const resolved = site.resolve(pathname);
-  if (resolved?.kind === "redirect") {
-    res.writeHead(308, { Location: resolved.to });
+  if (!resolved || (resolved.kind === "page" && resolved.rest !== "/"))
+    return false;
+  const key = resolved.kind === "page" ? resolved.page.key : undefined;
+  if (refused(resolved.kind === "redirect" ? ANY_PAGE : key)) {
+    send(res, 403, REFUSED);
+    return true;
+  }
+  if (resolved.kind === "redirect") {
+    res.writeHead(308, { Location: resolved.to + url.search });
     res.end();
     return true;
   }
+  if (options.auth.exchange(res, url, port)) return true;
   const html = { "Content-Type": "text/html; charset=utf-8" };
-  if (resolved?.kind === "html") {
+  if (resolved.kind === "html") {
     send(res, 200, resolved.body, html);
-    return true;
-  }
-  if (resolved?.kind !== "page" || resolved.rest !== "/") return false;
-  if (refused()) {
-    send(res, 403, REFUSED);
     return true;
   }
   const signIns = await signInsNeeded(options, resolved.page.dataSources());

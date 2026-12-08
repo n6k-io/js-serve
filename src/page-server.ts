@@ -1,9 +1,11 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { Auth, TOKEN_PARAM } from "./auth";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "./data-routes";
 import { DataCore, sessionData } from "./data-core";
 import { DataSession } from "./data-session";
 import { DEFAULT_LAYOUT } from "./paths";
+import { pageData } from "./page-data";
 import { PageStore } from "./page-store";
 import { nativeOrReason } from "./native";
 import { OidcLogins } from "./oidc";
@@ -11,11 +13,17 @@ import { openLog, stderrLog } from "./log";
 import { LoginTokens } from "./login-tokens";
 import { scopeOf } from "./saved-logins";
 import { SavedLogins } from "./saved-logins";
-import { CONTROL_PREFIX, PING_MS, readLock } from "./page-lock";
-import { readBody } from "./query-route";
-import { CALLBACK_PATH } from "./sign-in";
 import {
-  checkPage,
+  CONTROL_PREFIX,
+  CONTROL_PROTOCOL,
+  PING_MS,
+  readLock,
+} from "./page-lock";
+import { readBody } from "./query-route";
+import { MAX_CHECK_MS } from "./render-report";
+import { AUTH_PREFIX, CALLBACK_PATH } from "./sign-in";
+import {
+  invalidatePageCss,
   reloadPage,
   send,
   startServer,
@@ -27,12 +35,6 @@ type SetBody = { mdx: string };
 
 const json = { "Content-Type": "application/json" };
 
-function random(): string {
-  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
-    "base64url",
-  );
-}
-
 export type PagesOptions = ServeOptions & {
   // Log file; stderr without one.
   logFile?: string;
@@ -40,7 +42,6 @@ export type PagesOptions = ServeOptions & {
   lock?: string;
   // The /_n6k/control/* API mcp processes use.
   serveControl: boolean;
-  withViewKey: boolean;
   // Exit once no control connection has been held for the grace period.
   exitWhenIdle: boolean;
 };
@@ -51,8 +52,7 @@ export async function runPageServer(
   options: PagesOptions,
   version: string,
 ): Promise<void> {
-  const token = options.serveControl ? random() : undefined;
-  const viewKey = options.withViewKey ? random() : undefined;
+  const auth = Auth.load();
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
@@ -63,6 +63,8 @@ export async function runPageServer(
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
   const tokens = new LoginTokens(saved, log);
+  // Only hosts a sign-in link was handed out for: the route takes no token.
+  const signInUrls = new Map<string, string>();
   const hooks = {
     token: (url: string) => tokens.token(url),
     forget: (url: string) => tokens.forget(url),
@@ -70,8 +72,12 @@ export async function runPageServer(
       tokens.forget(url);
       return saved.remove(scopeOf(url));
     },
-    signInLink: async (url: string) =>
-      (await logins.status(url)) ? logins.start(url, redirectUri()) : undefined,
+    signInLink: async (url: string) => {
+      if (!(await logins.status(url))) return;
+      const host = scopeOf(url);
+      signInUrls.set(host, url);
+      return new URL(AUTH_PREFIX + host, server.url).href;
+    },
   };
   // Without a config, pages have no data sources and the data tools are not served.
   const session =
@@ -100,7 +106,12 @@ export async function runPageServer(
     for (const key of site.list()) reloadPage(server, key);
   };
   const redirectUri = () => new URL(CALLBACK_PATH, server.url).href;
-  const urlOf = (page: string) => new URL(`${page}/`, server.url).href;
+  // Opens the page in a browser: the token is traded for a session there.
+  const urlOf = (page: string) => {
+    const url = new URL(`${page}/`, server.url);
+    url.searchParams.set(TOKEN_PARAM, auth.pageToken(page));
+    return url.href;
+  };
 
   const hold = (req: IncomingMessage, res: ServerResponse) => {
     connections++;
@@ -123,12 +134,27 @@ export async function runPageServer(
     try {
       const { mdx }: SetBody = JSON.parse(await readBody(req));
       const page = await site.set(key, mdx);
-      await checkPage(server, page);
-      const issues = await server.check(page);
-      send(res, 200, JSON.stringify({ url: urlOf(key), issues }), json);
+      await pageData(page);
+      invalidatePageCss(page);
+      const check = await server.check(page);
+      send(res, 200, JSON.stringify({ url: urlOf(key), check }), json);
     } catch (err) {
       log.error({ err }, "control route failed");
       send(res, 400, messageOf(err));
+    }
+  };
+
+  const checkPage = async (key: string, url: URL, res: ServerResponse) => {
+    const page = site.page(key);
+    if (!page) return send(res, 404, `no page ${key}`);
+    const waitMs = Number(url.searchParams.get("timeout_ms"));
+    if (!Number.isInteger(waitMs) || waitMs <= 0 || waitMs > MAX_CHECK_MS)
+      return send(res, 400, `timeout_ms: 1 to ${MAX_CHECK_MS}`);
+    try {
+      send(res, 200, JSON.stringify(await server.check(page, waitMs)), json);
+    } catch (err) {
+      log.error({ err }, "control route failed");
+      send(res, 500, messageOf(err));
     }
   };
 
@@ -169,7 +195,7 @@ export async function runPageServer(
     url: URL,
   ): Promise<boolean> => {
     if (!url.pathname.startsWith(CONTROL_PREFIX)) return false;
-    if (req.headers.authorization !== `Bearer ${token}`) {
+    if (!auth.isRoot(req)) {
       send(res, 403, "bad or missing control token");
       return true;
     }
@@ -215,7 +241,9 @@ export async function runPageServer(
         break;
       }
       default: {
-        if (route.startsWith("pages/"))
+        if (route.startsWith("check/"))
+          await checkPage(decodeURIComponent(route.slice(6)), url, res);
+        else if (route.startsWith("pages/"))
           await pageRoute(decodeURIComponent(route.slice(6)), req, res);
         else if (route.startsWith("data/"))
           await dataRoute(route.slice(5), req, res, url);
@@ -227,7 +255,7 @@ export async function runPageServer(
 
   const server = await startServer(site, {
     ...options,
-    viewKey,
+    auth,
     ...(options.serveControl && { control }),
     data: sessionData(session),
     signIn: (url) => logins.status(url),
@@ -236,6 +264,11 @@ export async function runPageServer(
       const url = site.page(key)?.dataSources().data[alias];
       if (!url) throw new Error(`no source ${alias} on page ${key}`);
       return logins.start(url, redirectUri(), returnTo);
+    },
+    loginHost: async (host) => {
+      const url = signInUrls.get(host);
+      if (!url) throw new Error(`no sign-in was asked for ${host}`);
+      return logins.start(url, redirectUri());
     },
     logout: () => logins.logout(),
     callback: (params) => logins.callback(params),
@@ -248,16 +281,22 @@ export async function runPageServer(
         pid: process.pid,
         port: server.port,
         url: server.url,
-        token,
-        viewKey,
         version,
+        protocol: CONTROL_PROTOCOL,
         started: Date.now(),
         config: options.config,
         pagesDir: site.dir,
         layout: options.layout ?? DEFAULT_LAYOUT,
       }),
+      { mode: 0o600 },
     );
-  console.error(`n6k-serve pages ${server.url} (${site.dir})`);
+  if (lock !== undefined) chmodSync(lock, 0o600);
+  // Spawned for mcp, stderr is the log file: the secret stays out of it.
+  const open =
+    lock === undefined
+      ? `${server.url}?${TOKEN_PARAM}=${auth.root}`
+      : server.url;
+  console.error(`n6k-serve pages ${open} (${site.dir})`);
   log.info({ url: server.url, config: options.config, version }, "started");
 
   const stopped = Promise.withResolvers<void>();

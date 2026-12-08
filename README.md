@@ -25,8 +25,16 @@ Frontmatter `attach:` URLs may not carry one.
 
 Queries run in n6k-serve, on one DuckDB per page; the browser gets results, never
 a data source's token. That DuckDB can read no local or HTTP/S3 files, load no
-extensions and change no settings. Pages of another site cannot read
-n6k-serve's data routes.
+extensions and change no settings.
+
+### Access
+
+Only the user can open n6k-serve's pages and data. On first start it creates
+`${XDG_CONFIG_HOME:-~/.config}/n6k/token`, readable by the user alone, and
+refuses to start if others can read it. `page` and `pages` print a start URL
+carrying it (`http://127.0.0.1:3000/?token=…`); opening it sets a cookie for
+that server and drops the token from the address bar. Delete the file to
+revoke every session.
 
 ### Sign-in
 
@@ -75,7 +83,10 @@ The server catalog defaults to the alias: `nyc=n6k://…` attaches the server's
 path is not a URL are app paths and are ignored by n6k-serve.
 
 Every `@n6k.io/ui` component and control is available in the page without an
-import. Controls are declared with directives, e.g.
+import. Pages are rendered with [safe-mdx](https://github.com/holocron-hq/safe-mdx):
+`import` is refused, expressions are interpreted rather than run, and markup
+that carries script (`<script>`, `dangerouslySetInnerHTML`, `srcDoc`,
+`javascript:` URLs) is refused. Controls are declared with directives, e.g.
 `::Slider[n]{label="N" min=1 max=10 default=5}`, and read as `{n}`. The page
 reloads when the file is saved.
 
@@ -96,7 +107,8 @@ first one starts it and records its port in `${XDG_STATE_HOME:-~/.local/state}/n
 others find it there. It shuts down 30 s after the last `mcp` process exits.
 `set_page` gives each new page a random id (`page: <id>` replaces that page).
 Pages are stored in `${XDG_DATA_HOME:-~/.local/share}/n6k/mcp/pages/<id>.mdx` and persist across restarts;
-every page reads the aliases attached with `attach`. Pages are served at `/<id>/` with CORS `*`.
+every page reads the aliases attached with `attach`. Pages are served at `/<id>/` with CORS `*`;
+each page URL a tool returns carries a token that opens that page alone, for 24 h.
 In hosts that support MCP Apps, `set_page` and `show_page` show the page in
 the side panel. `--no-app` leaves out the panel (no `ui://` resource, no
 `show_page`; `set_page` returns the URL); `--app` keeps it whatever the host

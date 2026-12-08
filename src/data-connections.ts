@@ -189,11 +189,13 @@ export class DataConnections {
       linkFailed = ` (making a sign-in link failed: ${messageOf(err)})`;
       this.log.warn({ err, wsUrl }, "sign-in link failed");
     }
+    const why = rejected
+      ? "the saved login has expired or was revoked"
+      : "no login is saved for it";
     const how = link
-      ? `Give the user this link to sign in: ${link} — or they can run \`n6kd auth login ${host}\`. Then retry; nothing needs restarting`
-      : `Ask the user to run \`n6kd auth login ${host}\`, then retry; nothing needs restarting${linkFailed}`;
-    const why = rejected ? message : "no valid login is stored for it";
-    return new DataError(`${host} needs a sign-in: ${why}. ${how}.`);
+      ? `Ask the user to sign in, then retry; nothing needs restarting.\nSign in: ${link}\nOr run: n6kd auth login ${host}`
+      : `Ask the user to run \`n6kd auth login ${host}\`, then retry; nothing needs restarting${linkFailed}.`;
+    return new DataError(`${host} needs a sign-in: ${why}. ${how}`);
   }
 
   private served(name: string, capabilities: unknown): void {

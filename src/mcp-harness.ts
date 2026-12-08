@@ -1,6 +1,8 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { tokenFile } from "./auth";
+import { TOKEN_HEADER, TOKEN_PARAM } from "./request";
 import { mcpConfigFile, mcpPagesDir, mcpStateDir } from "./paths";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
@@ -142,8 +144,30 @@ export function spawnMcp(
   return { proc, lines, request, call, init };
 }
 
+// A tool call, retried while the page server is still starting.
+export async function settled(mcp: Mcp, name: string, args: object = {}) {
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const reply = await mcp.call(name, args);
+    if (!reply.text.startsWith("page server still starting")) return reply;
+    if (Date.now() > deadline) return reply;
+  }
+}
+
 // set_page's reply: `id: <id>`, then the page's URL when the host has no panel.
 export function setReply(text: string): { id: string; url: string } {
   const [first = "", second = ""] = text.split("\n");
   return { id: first.replace(/^id: /, ""), url: second };
+}
+
+// The page token in a URL a tool returned, as the request header routes take.
+export function tokenHeader(url: string): Record<string, string> {
+  const token = new URL(url).searchParams.get(TOKEN_PARAM);
+  return token === null ? {} : { [TOKEN_HEADER]: token };
+}
+
+// The root secret the servers under `home` take, as a bearer header.
+export function rootHeader(home: string): Record<string, string> {
+  const root = readFileSync(tokenFile({ HOME: home }), "utf8").trim();
+  return { authorization: `Bearer ${root}` };
 }

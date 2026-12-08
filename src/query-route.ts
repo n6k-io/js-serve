@@ -1,8 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { TAG, type QueryReply } from "./query-wire";
-import { REFUSED } from "./isolation";
+import { REFUSED } from "./auth";
 import type { ServerData } from "./server-data";
-import { send, type Site } from "./server";
+import { send, type Refused, type Site } from "./server";
 import { messageOf } from "./errors";
 
 function encodeValue(value: unknown): unknown {
@@ -31,11 +31,12 @@ export async function serveQuery(
   req: IncomingMessage,
   res: ServerResponse,
   key: string,
-  refused: () => boolean,
+  refused: Refused,
 ): Promise<void> {
-  if (refused()) return send(res, 403, REFUSED);
+  const name = decodeURIComponent(key);
+  if (refused(name)) return send(res, 403, REFUSED);
   if (req.method !== "POST") return send(res, 405, "POST the SQL");
-  const page = site.page(decodeURIComponent(key));
+  const page = site.page(name);
   if (!page) return send(res, 404, `no page ${key}`);
   const sql = await readBody(req);
   const { engine, skipped } = await data.engineFor(

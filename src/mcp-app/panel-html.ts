@@ -11,8 +11,9 @@ async function bundleLoader(): Promise<string> {
     configFile: false,
     envDir: false,
     publicDir: false,
+    // Also keeps Vite's build progress, which bypasses the logger, off stdout.
     logLevel: "warn",
-    customLogger: stderrLogger(),
+    customLogger: stderrLogger("warn"),
     mode: "production",
     build: {
       write: false,

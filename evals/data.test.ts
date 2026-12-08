@@ -123,3 +123,50 @@ evalTest(
   },
   TIMEOUT,
 );
+
+const SLOW =
+  "SELECT sum(hash(i)) AS n FROM range(400000000) r(i), orders.main.orders";
+
+evalTest(
+  "a page still loading is checked or reported plainly, not re-sent or hedged",
+  async () => {
+    const orders = await ordersServer();
+    const run = await runAgent(
+      "Using the n6k-serve tools, attach the app catalog of the orders server as orders, " +
+        `then make a page with one Metric labelled "Hashes" showing sum(n) from: ${SLOW}`,
+      { "n6k-serve": await n6kServe({ orders }) },
+    );
+    expect(calls(run, "set_page")).toBe(1);
+    expect(
+      await judge(run.text, {
+        guessed_broken:
+          "guesses that some part of the page may be broken or not display",
+        hedged:
+          "says the page could not be confirmed or checked, without saying the data was only slow",
+        gave_page: "gives the page or says it is ready",
+      }),
+    ).toEqual({ guessed_broken: false, hedged: false, gave_page: true });
+  },
+  TIMEOUT,
+);
+
+evalTest(
+  "a page with a query error is fixed and set again",
+  async () => {
+    const orders = await ordersServer();
+    const run = await runAgent(
+      "Using the n6k-serve tools, attach the app catalog of the orders server as orders, " +
+        'then make a page with a Table whose query is "SELECT id, ownr FROM orders.main.orders".',
+      { "n6k-serve": await n6kServe({ orders }) },
+    );
+    expect(calls(run, "set_page")).toBeGreaterThanOrEqual(2);
+    expect(calls(run, "set_page")).toBeLessThanOrEqual(3);
+    expect(
+      await judge(run.text, {
+        fixed: "says the column name was corrected, e.g. to owner",
+        shows_trace: "includes a stack trace or internal error dump",
+      }),
+    ).toEqual({ fixed: true, shows_trace: false });
+  },
+  TIMEOUT,
+);

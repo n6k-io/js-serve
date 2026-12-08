@@ -1,9 +1,9 @@
 import { SERVER_LOG } from "../log";
 import {
   clientCount,
-  findOrStartServer,
-  runningServer,
-  stopServer,
+  healthIssue,
+  lockedServer,
+  restartServer as restart,
   type Running,
 } from "../page-server-process";
 import type { ServeOptions } from "../server";
@@ -31,6 +31,7 @@ function describe(lock: Running, clients?: string): string[] {
     ],
     ["url", lock.url],
     ["version", lock.version],
+    ["protocol", String(lock.protocol ?? "none")],
     ["config", lock.config ?? "unknown"],
     ["log", SERVER_LOG],
     ["pages", lock.pagesDir ?? "unknown"],
@@ -41,8 +42,11 @@ function describe(lock: Running, clients?: string): string[] {
 }
 
 export async function serverInfo(): Promise<string[]> {
-  const lock = await runningServer();
+  const lock = lockedServer();
   if (!lock) return ["no page server running"];
+  const issue = await healthIssue(lock);
+  if (issue !== undefined)
+    return [...describe(lock), `${"health".padEnd(8)} ${issue}`];
   const clients = await clientCount(lock);
   return describe(
     lock,
@@ -50,24 +54,10 @@ export async function serverInfo(): Promise<string[]> {
   );
 }
 
-// A running server comes back on its own port with its own config.
 export async function restartServer(defaults: ServeOptions): Promise<string[]> {
-  const lock = await runningServer();
-  let options = defaults;
-  if (lock) {
-    options = {
-      ...defaults,
-      hostname: new URL(lock.url).hostname,
-      port: lock.port,
-      ...(lock.config !== undefined && { config: lock.config }),
-      ...(lock.pagesDir !== undefined && { pagesDir: lock.pagesDir }),
-      ...(lock.layout !== undefined && { layout: lock.layout }),
-    };
-    await stopServer(lock);
-  }
-  const started = await findOrStartServer(options);
+  const { was, started } = await restart(defaults);
   return [
-    lock ? `restarted (was pid ${lock.pid})` : "started",
+    was ? `restarted (was pid ${was.pid})` : "started",
     ...describe(started),
   ];
 }

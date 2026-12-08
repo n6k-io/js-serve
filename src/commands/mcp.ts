@@ -60,13 +60,7 @@ async function serveMcp(
   const log = openLog(MCP_LOG, "mcp");
   log.info({ options, app }, "started");
   const pages = new PageServerClient(options, log);
-  try {
-    await pages.connect();
-  } catch (err) {
-    usage(messageOf(err));
-  }
-  console.error(`n6k-serve pages ${await pages.baseUrl()}`);
-  startMcp(
+  const sync = startMcp(
     pages,
     ctx.version,
     () => {
@@ -76,4 +70,15 @@ async function serveMcp(
     log,
     app,
   );
+  // Tools that need the page server wait for it, or fail with the reason.
+  let url: string;
+  try {
+    ({ url } = await pages.connect());
+  } catch (err) {
+    log.error({ err }, "page server unavailable");
+    console.error(`n6k-serve: ${messageOf(err)}`);
+    return;
+  }
+  console.error(`n6k-serve pages ${url}`);
+  await sync();
 }

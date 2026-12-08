@@ -10,6 +10,7 @@ import {
   spawnMcp,
   stopPageServer,
   tempHome,
+  rootHeader,
 } from "./mcp-harness";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
@@ -49,8 +50,8 @@ async function listening(base: string): Promise<void> {
   throw new Error(`pages not listening at ${base}`);
 }
 
-const status = (base: string, page: string) =>
-  fetch(new URL(`${page}/`, base)).then((r) => r.status);
+const status = (base: string, page: string, headers = {}) =>
+  fetch(new URL(`${page}/`, base), { headers }).then((r) => r.status);
 
 async function until(check: () => Promise<boolean>): Promise<void> {
   for (let i = 0; i < 50; i++) {
@@ -71,21 +72,25 @@ test("pages by hand: serves --pages-dir, follows its files, writes no lock, outl
   const base = `http://127.0.0.1:${port}/`;
   await listening(base);
   expect(existsSync(lockFile(home))).toBe(false);
-  const health = await fetch(new URL("_n6k/control/health", base));
+  const root = rootHeader(home);
+  const health = await fetch(new URL("_n6k/control/health", base), {
+    headers: root,
+  });
   expect(health.status).not.toBe(200);
-  expect(await status(base, "a")).toBe(200);
+  expect(await status(base, "a")).toBe(403);
+  expect(await status(base, "a", root)).toBe(200);
 
   writeFileSync(path.join(pages, "b.mdx"), "# B\n");
-  await until(async () => (await status(base, "b")) === 200);
-  expect(await status(base, "b")).toBe(200);
+  await until(async () => (await status(base, "b", root)) === 200);
+  expect(await status(base, "b", root)).toBe(200);
 
   rmSync(path.join(pages, "a.mdx"));
-  await until(async () => (await status(base, "a")) === 404);
-  expect(await status(base, "a")).toBe(404);
+  await until(async () => (await status(base, "a", root)) === 404);
+  expect(await status(base, "a", root)).toBe(404);
 
   await Bun.sleep(GRACE_MS * 3);
   expect(proc.exitCode).toBeNull();
-  expect(await status(base, "b")).toBe(200);
+  expect(await status(base, "b", root)).toBe(200);
 }, 60_000);
 
 test("--exit-when-idle and --lock need --control", async () => {

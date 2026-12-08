@@ -1,4 +1,5 @@
 export const LOGIN_PREFIX = "/_n6k/login/";
+export const AUTH_PREFIX = "/_n6k/auth/";
 export const SIGN_IN_PREFIX = "/_n6k/sign-in/";
 export const STATUS_PREFIX = "/_n6k/status/";
 export const CALLBACK_PATH = "/_n6k/callback";

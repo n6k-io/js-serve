@@ -7,15 +7,18 @@ export const LOCK = path.join(STATE_DIR, "server.lock");
 export const CONTROL_PREFIX = "/_n6k/control/";
 // The page server writes a line this often on each held connection.
 export const PING_MS = 10_000;
+// Bump on any change to the contract between PageServerClient and the page
+// server (auth, control routes, wire shapes): a client replaces a server whose
+// lock carries another value.
+export const CONTROL_PROTOCOL = 1;
 
 // Holds only `pid` (the starting client's) until the page server is listening.
 export type LockInfo = {
   pid: number;
   port?: number;
   url?: string;
-  token?: string;
-  viewKey?: string;
   version?: string;
+  protocol?: number;
   // ms since the epoch.
   started?: number;
   config?: string;

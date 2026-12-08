@@ -1,7 +1,8 @@
 import { CONTROL_PREFIX, PING_MS } from "./page-lock";
 import {
+  controlHeaders,
   findOrStartServer,
-  stopServer,
+  restartServer,
   type Running,
 } from "./page-server-process";
 import type { Logger } from "./log";
@@ -12,9 +13,12 @@ import type {
   GetPromptResult,
   ReadResourceResult,
 } from "@modelcontextprotocol/client";
-import { VIEW_KEY_HEADER } from "./query-wire";
+import { Auth, TOKEN_HEADER, TOKEN_PARAM } from "./auth";
 import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
 import type { ServeOptions } from "./server";
+import type { RenderCheck } from "./ssr";
+
+const CALL_WAIT_MS = 3000;
 
 export class PageServerClient {
   private lock: Running | undefined;
@@ -26,16 +30,34 @@ export class PageServerClient {
   ) {}
 
   async baseUrl(): Promise<string> {
-    if (!this.lock) await this.connect();
-    return this.lock!.url;
+    const lock = await this.ready();
+    return lock.url;
   }
 
-  // Sent to the MCP panel, which reads this server's data routes from its host's origin.
-  async viewKey(): Promise<string> {
-    if (!this.lock) await this.connect();
-    const key = this.lock!.viewKey;
-    if (!key) throw new Error("page server has no view key; restart it");
-    return key;
+  // The connection, waiting at most CALL_WAIT_MS for it; the connect goes on after a timeout.
+  private async ready(): Promise<Running> {
+    if (this.lock) return this.lock;
+    const timeout = Promise.withResolvers<never>();
+    const timer = setTimeout(
+      () =>
+        timeout.reject(
+          new PagesError(
+            "page server still starting; try again. If this persists, ask the user whether to call restart_server.",
+          ),
+        ),
+      CALL_WAIT_MS,
+    );
+    try {
+      return await Promise.race([this.connect(), timeout.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Sent to the MCP panel, which reads this page's routes from its host's origin,
+  // and put in links the user opens.
+  pageToken(page: string): string {
+    return Auth.load().pageToken(page);
   }
 
   // Finds the running page server or starts one; one attempt at a time.
@@ -50,12 +72,12 @@ export class PageServerClient {
   }
 
   // Stops the shared page server and starts a new one, which loads the current code.
+  // Works whatever state the running one is in: it need not answer.
   async restart(): Promise<void> {
-    if (!this.lock) await this.connect();
-    const old = this.lock!;
-    await stopServer(old);
-    if (this.lock === old) this.lock = undefined;
-    await this.connect();
+    this.lock = undefined;
+    const { started } = await restartServer(this.options);
+    this.lock = started;
+    void this.hold(started);
   }
 
   // The server counts these open responses and exits once none are left.
@@ -70,7 +92,7 @@ export class PageServerClient {
     let reason: unknown = new Error("connection ended");
     try {
       const res = await fetch(new URL(`${CONTROL_PREFIX}connect`, lock.url), {
-        headers: { authorization: `Bearer ${lock.token}` },
+        headers: controlHeaders(),
         signal: abort.signal,
         timeout: false,
       });
@@ -98,11 +120,10 @@ export class PageServerClient {
   }
 
   private async call(route: string, init: RequestInit = {}): Promise<string> {
-    if (!this.lock) await this.connect();
-    const lock = this.lock!;
+    const lock = await this.ready();
     const res = await fetch(new URL(`${CONTROL_PREFIX}${route}`, lock.url), {
       ...init,
-      headers: { authorization: `Bearer ${lock.token}` },
+      headers: controlHeaders(),
     });
     const text = await res.text();
     if (!res.ok) throw new PagesError(text);
@@ -112,12 +133,21 @@ export class PageServerClient {
   async setPage(
     page: string,
     mdx: string,
-  ): Promise<{ url: string; issues: string[] }> {
+  ): Promise<{ url: string; check: RenderCheck }> {
     return JSON.parse(
       await this.call(`pages/${encodeURIComponent(page)}`, {
         method: "PUT",
         body: JSON.stringify({ mdx }),
       }),
+    );
+  }
+
+  async checkPage(page: string, timeoutMs: number): Promise<RenderCheck> {
+    return JSON.parse(
+      await this.call(
+        `check/${encodeURIComponent(page)}?timeout_ms=${timeoutMs}`,
+        { method: "POST" },
+      ),
     );
   }
 
@@ -215,15 +245,16 @@ export class PageServerClient {
     const base = await this.baseUrl();
     const res = await fetch(
       new URL(SIGN_IN_PREFIX + encodeURIComponent(page), base),
-      { headers: { [VIEW_KEY_HEADER]: await this.viewKey() } },
+      { headers: { [TOKEN_HEADER]: this.pageToken(page) } },
     );
     const body = await res.text();
     if (!res.ok) throw new PagesError(body);
     const signIns: SignIn[] = JSON.parse(body);
-    return signIns.map(({ issuer, alias }) => ({
-      issuer,
-      url: new URL(loginPath(alias, page), base).href,
-    }));
+    return signIns.map(({ issuer, alias }) => {
+      const url = new URL(loginPath(alias, page), base);
+      url.searchParams.set(TOKEN_PARAM, this.pageToken(page));
+      return { issuer, url: url.href };
+    });
   }
 
   async listPages(): Promise<{ page: string; title: string; url: string }[]> {

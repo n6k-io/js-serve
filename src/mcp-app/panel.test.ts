@@ -7,6 +7,7 @@ import {
   stopPageServer,
   tempHome,
   type Mcp,
+  tokenHeader,
 } from "../mcp-harness";
 import { QUERY_PREFIX, httpConnection } from "../query-wire";
 
@@ -91,7 +92,7 @@ for (const [args, capabilities, on] of [
       expect(setPage?.description).not.toContain("side panel");
       const set = await mcp.call("set_page", { mdx: "# p\n" });
       const { id, url } = setReply(set.text);
-      expect(url).toMatch(new RegExp(`^http://.*/${id}/$`));
+      expect(url).toMatch(new RegExp(String.raw`^http://.*/${id}/\?token=`));
     }
     expect(listChanged(mcp)).toBe(false);
   }, 60_000);
@@ -102,7 +103,9 @@ test("set_page returns the URL as text only without a panel", async () => {
   await plain.init();
   const plainSet = await plain.call("set_page", { mdx: "# p\n" });
   const plainPage = setReply(plainSet.text);
-  expect(plainPage.url).toMatch(new RegExp(`^http://.*/${plainPage.id}/$`));
+  expect(plainPage.url).toMatch(
+    new RegExp(String.raw`^http://.*/${plainPage.id}/\?token=`),
+  );
 
   const mcp = started();
   await mcp.init(MCP_APPS);
@@ -111,7 +114,7 @@ test("set_page returns the URL as text only without a panel", async () => {
     arguments: { mdx: "# p\n" },
   });
   const text = reply.result?.content?.[0]?.text ?? "";
-  expect(text).toMatch(/^id: [0-9a-z]{12}$/);
+  expect(text).toMatch(/^id: [0-9a-z]{12}\nChecked: MDX builds/);
   const id = setReply(text).id;
   expect(reply.result?.structuredContent).toMatchObject({
     page: id,
@@ -172,7 +175,7 @@ test("panel HTML is self-contained and the same from every mcp process", async (
   const loaded = await fetch(entry!, { headers: ORIGIN });
   expect(loaded.status).toBe(200);
   expect(loaded.headers.get("access-control-allow-origin")).toBe("*");
-  expect(await loaded.text()).toContain("root.tsx");
+  expect(await loaded.text()).toContain("page-client.tsx");
 }, 60_000);
 
 let gateway: Subprocess | undefined;
@@ -225,14 +228,15 @@ test.skipIf(!N6KD)(
     const [{ url: page }] = JSON.parse(listed.text) as { url: string }[];
     const url = new URL(`${QUERY_PREFIX}${big}`, page).href;
 
+    const token = tokenHeader(page);
     const cors = await fetch(url, {
       method: "POST",
       body: "SELECT 1 AS x",
-      headers: ORIGIN,
+      headers: { ...ORIGIN, ...token },
     });
     expect(cors.headers.get("access-control-allow-origin")).toBe("*");
 
-    const conn = httpConnection(url);
+    const conn = httpConnection(url, token);
     const result = await conn.query("SELECT * FROM db.big ORDER BY id");
     expect(result.schema.fields.map((f) => f.name)).toEqual(["id", "pad"]);
     const records = result.toArray();
@@ -241,11 +245,12 @@ test.skipIf(!N6KD)(
     expect(rows[99_999]?.id).toBe(99_999n);
 
     expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
-    const missing = await fetch(new URL(`${QUERY_PREFIX}nope`, page), {
+    const other = await fetch(new URL(`${QUERY_PREFIX}nope`, page), {
       method: "POST",
       body: "SELECT 1",
+      headers: token,
     });
-    expect(missing.status).toBe(404);
+    expect(other.status).toBe(403);
   },
   120_000,
 );

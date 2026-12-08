@@ -1,4 +1,5 @@
 import path from "node:path";
+import { Auth, TOKEN_PARAM } from "../auth";
 import { existsSync, readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { parseAttachUrls } from "@n6k.io/build/pipeline";
@@ -146,8 +147,10 @@ async function servePage(
     },
   );
   const redirectUri = () => new URL(CALLBACK_PATH, server.url).href;
+  const auth = Auth.load();
   const server = await startServer(site, {
     ...options,
+    auth,
     data: sessionData(core),
     signIn: (url) => logins.status(url),
     logout: () => logins.logout(),
@@ -159,7 +162,7 @@ async function servePage(
     },
   });
 
-  console.error(`n6k-serve ${server.url}`);
+  console.error(`n6k-serve ${server.url}?${TOKEN_PARAM}=${auth.root}`);
   printSources(data, flags.data);
 
   watchFile(mdxPath, async () => {
@@ -167,10 +170,11 @@ async function servePage(
       const nextData = resolveDataFor();
       const next = dataSourcesOf(nextData);
       data = nextData;
-      if (JSON.stringify(next) === JSON.stringify(sources)) return;
+      const dataChanged = JSON.stringify(next) !== JSON.stringify(sources);
       sources = next;
       reloadPage(server, "");
-      console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
+      if (dataChanged)
+        console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
     } catch (err) {
       console.error(messageOf(err));
     }
