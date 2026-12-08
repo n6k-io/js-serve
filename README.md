@@ -75,7 +75,10 @@ The server catalog defaults to the alias: `nyc=n6k://…` attaches the server's
 path is not a URL are app paths and are ignored by n6k-serve.
 
 Every `@n6k.io/ui` component and control is available in the page without an
-import. Controls are declared with directives, e.g.
+import. Pages are rendered with [safe-mdx](https://github.com/holocron-hq/safe-mdx):
+`import` is refused, expressions are interpreted rather than run, and markup
+that carries script (`<script>`, `dangerouslySetInnerHTML`, `srcDoc`,
+`javascript:` URLs) is refused. Controls are declared with directives, e.g.
 `::Slider[n]{label="N" min=1 max=10 default=5}`, and read as `{n}`. The page
 reloads when the file is saved.
 
