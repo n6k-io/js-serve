@@ -7,10 +7,10 @@ import { DataCore, sessionData, sourcesConfig } from "../data-core";
 import { sourceUrl } from "../files-route";
 import { LoginTokens } from "../login-tokens";
 import { OidcLogins } from "../oidc";
-import { PageServerClient } from "../page-server-client";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
 import { stderrLog } from "../log";
 import { SavedLogins, scopeOf } from "../saved-logins";
+import { CALLBACK_PATH } from "../sign-in";
 import { nativeOrReason } from "../native";
 import {
   reloadPage,
@@ -22,7 +22,6 @@ import {
 import type { DataSources } from "../vite-plugin";
 import { watchFile } from "../watch";
 import {
-  PAGE_SERVER,
   messageOf,
   serveOptions,
   usage,
@@ -93,7 +92,6 @@ async function servePage(
   if (!existsSync(mdxPath)) usage(`${arg}: no such file`);
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
-  let pageServer: PageServerClient | undefined;
 
   const resolveDataFor = (): Record<string, DataSource> => {
     let urls;
@@ -147,16 +145,17 @@ async function servePage(
       },
     },
   );
+  const redirectUri = () => new URL(CALLBACK_PATH, server.url).href;
   const server = await startServer(site, {
     ...options,
     data: sessionData(core),
     signIn: (url) => logins.status(url),
     logout: () => logins.logout(),
+    callback: (params) => logins.callback(params),
     login: async (alias, _page, returnTo) => {
       const source = data[alias];
       if (!source) throw new Error(`no source ${alias}`);
-      pageServer ??= new PageServerClient(PAGE_SERVER);
-      return pageServer.login(source.url, returnTo);
+      return logins.start(source.url, redirectUri(), returnTo);
     },
   });
 

@@ -2,8 +2,8 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import type { ConnectionLike } from "@n6k.io/db";
 import { brief, type Logger } from "./log";
 
-export const PAGE_QUERY_TIMEOUT_MS = 120_000;
-export const POOL_SIZE = 4;
+const PAGE_QUERY_TIMEOUT_MS = 120_000;
+const POOL_SIZE = 4;
 
 type Waiter = {
   resolve: (conn: DuckDBConnection) => void;

@@ -210,17 +210,6 @@ export class PageServerClient {
     return this.call(`pages/${encodeURIComponent(page)}`, { method: "DELETE" });
   }
 
-  // The URL that starts sign-in for the server at `wsUrl`; the page server receives the redirect.
-  async login(wsUrl: string, returnTo?: string): Promise<string> {
-    const reply: { url: string } = JSON.parse(
-      await this.call("login", {
-        method: "POST",
-        body: JSON.stringify({ url: wsUrl, returnTo }),
-      }),
-    );
-    return reply.url;
-  }
-
   // The issuers `page` still needs a sign-in to, each with the link that starts it.
   async signIns(page: string): Promise<{ issuer: string; url: string }[]> {
     const base = await this.baseUrl();

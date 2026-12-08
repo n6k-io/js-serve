@@ -139,7 +139,7 @@ export async function openDuckDB(
 // Pages send any SQL here. No local files, HTTP/S3/GCS/R2/Hugging Face, extension
 // loads or setting changes; n6k connections, their redials and TEMP secrets still
 // work. The filesystem names are those the built-in httpfs registers.
-export const LOCKDOWN = [
+const LOCKDOWN = [
   "SET disabled_filesystems = 'LocalFileSystem,HTTPFileSystem,S3FileSystem,HuggingFaceFileSystem'",
   "SET autoinstall_known_extensions = false",
   "SET autoload_known_extensions = false",

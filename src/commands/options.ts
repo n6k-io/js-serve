@@ -30,7 +30,7 @@ export type ServerFlags = {
 };
 export type DataFlags = { data: string[] };
 
-export const PAGE_SERVER: ServeOptions = {
+const PAGE_SERVER: ServeOptions = {
   hostname: "127.0.0.1",
   port: 54_761,
   origins: [],
@@ -74,7 +74,7 @@ export function withPageServerFlags(cmd: Command): Command {
 export const exitWhenIdle = () =>
   new Option("--exit-when-idle").default(false).hideHelp();
 
-export function resolveLayout(spec: string): string {
+function resolveLayout(spec: string): string {
   try {
     return Bun.resolveSync(spec, process.cwd());
   } catch (err) {

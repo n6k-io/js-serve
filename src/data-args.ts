@@ -1,6 +1,6 @@
 import { UrlError, toWsUrl } from "./n6k-url";
 
-export const ALIAS = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const ALIAS = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const DEFAULT_ALIAS = "db";
 
 export class DataArgError extends Error {}

@@ -131,6 +131,18 @@ export class OidcLogins {
     return { user, returnTo: p.returnTo };
   }
 
+  // The issuer's redirect back to /_n6k/callback.
+  callback(
+    params: URLSearchParams,
+  ): Promise<{ user: string; returnTo?: string }> {
+    const error = params.get("error");
+    if (error)
+      throw new OidcError(
+        [error, params.get("error_description")].filter(Boolean).join(": "),
+      );
+    return this.complete(params.get("state") ?? "", params.get("code") ?? "");
+  }
+
   async logout(): Promise<void> {
     await this.saved.removeAll();
   }

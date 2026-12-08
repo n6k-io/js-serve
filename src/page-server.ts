@@ -128,25 +128,6 @@ export async function runPageServer(
     }
   };
 
-  const startLogin = async (req: IncomingMessage, res: ServerResponse) => {
-    try {
-      const { url, returnTo }: { url: string; returnTo?: string } = JSON.parse(
-        await readBody(req),
-      );
-      send(
-        res,
-        200,
-        JSON.stringify({
-          url: await logins.start(url, redirectUri(), returnTo),
-        }),
-        json,
-      );
-    } catch (err) {
-      log.error({ err }, "control route failed");
-      send(res, 502, messageOf(err));
-    }
-  };
-
   const dataRoute = dataRoutes(session, reloadAll, log);
 
   const pages = () =>
@@ -209,10 +190,6 @@ export async function runPageServer(
         send(res, 200, pages(), json);
         break;
       }
-      case "login": {
-        await startLogin(req, res);
-        break;
-      }
       default: {
         if (route.startsWith("pages/"))
           await pageRoute(decodeURIComponent(route.slice(6)), req, res);
@@ -238,17 +215,7 @@ export async function runPageServer(
       return logins.start(url, redirectUri(), returnTo);
     },
     logout: () => logins.logout(),
-    callback: async (params) => {
-      const error = params.get("error");
-      if (error)
-        throw new Error(
-          [error, params.get("error_description")].filter(Boolean).join(": "),
-        );
-      return logins.complete(
-        params.get("state") ?? "",
-        params.get("code") ?? "",
-      );
-    },
+    callback: (params) => logins.callback(params),
   });
   writeFileSync(
     LOCK,

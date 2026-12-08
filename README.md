@@ -38,9 +38,12 @@ returns to the page. In the MCP panel the host is asked to open the login, and
 the page loads once it completes. Sources whose server publishes no metadata
 connect without a token.
 
-The issuer redirects to the shared page server at
-`http://127.0.0.1:54761/_n6k/callback`; register that exact redirect URI on
-the client the server names. The refresh token is stored as the persistent
+The issuer redirects to `/_n6k/callback` on the server the page is served
+from (`page` on its own port, `pages` on 54761). Register
+`http://127.0.0.1/_n6k/callback` without a port on the client the server
+names, if the issuer accepts any loopback port (RFC 8252 §7.3; Keycloak and
+Entra ID do); otherwise register `http://127.0.0.1:<port>/_n6k/callback` for
+each port used. The refresh token is stored as the persistent
 DuckDB secret `n6kd auth login` writes (`n6k_refresh`, named
 `n6kd_login_<host_port>`, in `~/.duckdb/stored_secrets`), so a login made with
 either is used by both, and n6k_client refreshes the token itself. A login
