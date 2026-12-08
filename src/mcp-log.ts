@@ -47,6 +47,11 @@ export function logTraffic(transport: Transport, log: Logger): void {
           method: message.method,
           tool,
           args: brief(params.arguments),
+          ...(message.method === "initialize" && {
+            protocolVersion: params.protocolVersion,
+            clientInfo: params.clientInfo,
+            capabilities: params.capabilities,
+          }),
         },
         "request",
       );
