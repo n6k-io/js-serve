@@ -78,8 +78,8 @@ reloads when the file is saved.
 
 ## Layout
 
-Pages render inside a layout component, set with `--layout` or `layout:` in
-a `pages.yml`. See [docs/layout.md](docs/layout.md).
+Pages render inside a layout component, set with `--layout`. See
+[docs/layout.md](docs/layout.md).
 
 ## MCP
 
