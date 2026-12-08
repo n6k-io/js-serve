@@ -39,12 +39,7 @@ export const PANEL_META = {
   },
 };
 
-export function shown(
-  base: string,
-  viewKey: string,
-  page: string,
-  text: string,
-) {
+export function shown(base: string, token: string, page: string, text: string) {
   const modules = [PREAMBLE, entryUrl(page)].map((m) => new URL(m, base).href);
   return {
     content: [{ type: "text" as const, text }],
@@ -52,7 +47,7 @@ export function shown(
       page,
       status: "shown in the side panel",
       url: new URL(`${page}/`, base).href,
-      viewKey,
+      token,
       modules,
     },
     _meta: { ui: { resourceUri: PANEL_URI } },
@@ -79,7 +74,7 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient) {
         throw new PagesError(`no page ${page}`);
       return shown(
         await pages.baseUrl(),
-        await pages.viewKey(),
+        pages.pageToken(page),
         page,
         `showing ${page}`,
       );

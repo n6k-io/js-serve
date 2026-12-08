@@ -1,7 +1,10 @@
 import path from "node:path";
 import type { Plugin, PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
-import { compileN6kMdx } from "@n6k.io/build/pipeline";
+import { MDX_PAGE } from "@n6k.io/build/pipeline";
+import { RELOAD_EVENT, SSR_STYLE_ATTR } from "./request";
+
+export { RELOAD_EVENT, SSR_STYLE_ATTR };
 import { cssReads, invalidateCss, pageCss } from "./css";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
@@ -28,9 +31,6 @@ export type PageSource = {
 const ENTRY = "\0n6k-entry:";
 const CSS = "\0n6k-css:";
 const CSS_IMPORT = "virtual:n6k-css:";
-export const RELOAD_EVENT = "n6k:reload";
-// Marks the shell's inlined CSS, removed once the entry's own CSS import has applied.
-export const SSR_STYLE_ATTR = "data-n6k-ssr";
 
 export function entryId(key: string): string {
   return ENTRY + encodeURIComponent(key);
@@ -48,36 +48,14 @@ function keyOf(id: string, prefix: string): string {
   return decodeURIComponent(id.slice(prefix.length).replace(/\.css$/, ""));
 }
 
+// Carries no page content: the page itself is gated data (PAGE_PREFIX) and
+// this module is served to anyone.
 function entryModule(page: PageSource): string {
-  const key = JSON.stringify(page.key);
-  return `import { createElement } from "react";
-import { createRoot, hydrateRoot } from "react-dom/client";
-import { hydrate } from "@tanstack/react-query";
-import Root from ${JSON.stringify(path.join(SRC_DIR, "root.tsx"))};
-import { newQueryClient } from ${JSON.stringify(path.join(SRC_DIR, "query-client.ts"))};
-import { CLIENT_DATA, STATE_ID } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
-import Layout from ${JSON.stringify(page.layout)};
-import Page from ${JSON.stringify(page.file)};
+  return `import Layout from ${JSON.stringify(page.layout)};
+import { mount } from ${JSON.stringify(path.join(SRC_DIR, "page-client.tsx"))};
 import ${JSON.stringify(`${CSS_IMPORT}${encodeURIComponent(page.key)}.css`)};
 document.querySelector(${JSON.stringify(`style[${SSR_STYLE_ATTR}]`)})?.remove();
-const client = newQueryClient();
-const state = document.getElementById(STATE_ID);
-if (state) hydrate(client, JSON.parse(state.textContent));
-const content = createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page));
-const tree = createElement(
-  Root,
-  { page: ${key}, aliases: ${JSON.stringify(Object.keys(page.dataSources().data))}, client },
-  content,
-);
-const container = document.getElementById("root");
-const onRecoverableError = (error) => {
-  if (!String(error?.message).includes(CLIENT_DATA)) reportError(error);
-};
-if (container.hasChildNodes()) hydrateRoot(container, tree, { onRecoverableError });
-else createRoot(container).render(tree);
-import.meta.hot?.on(${JSON.stringify(RELOAD_EVENT)}, (key) => {
-  if (key === ${key}) location.reload();
-});
+void mount(${JSON.stringify(page.key)}, Layout, import.meta.hot);
 `;
 }
 
@@ -98,23 +76,6 @@ function resolveFallback(): Plugin {
       return (
         own ?? this.resolve(source, fromServe, { ...options, skipSelf: true })
       );
-    },
-  };
-}
-
-function mdx(): Plugin {
-  const mdxComponents = path.join(SRC_DIR, "mdx-components.tsx");
-  return {
-    name: "n6k-mdx",
-    enforce: "pre",
-    async transform(code, id) {
-      const file = id.split("?", 1)[0]!;
-      if (!file.endsWith(".mdx")) return;
-      const { code: out } = await compileN6kMdx(code, {
-        slug: path.basename(file),
-        mdxComponents,
-      });
-      return { code: out, map: null };
     },
   };
 }
@@ -165,6 +126,8 @@ export const N6K_OPTIMIZE_DEPS = {
   entries: [
     path.join(SRC_DIR, "root.tsx"),
     path.join(SRC_DIR, "mdx-components.tsx"),
+    path.join(SRC_DIR, "page-client.tsx"),
+    MDX_PAGE,
   ],
   include: [
     "react",
@@ -179,10 +142,5 @@ export const N6K_OPTIMIZE_DEPS = {
 export function n6kServePlugins(
   page: (key: string) => PageSource | undefined,
 ): PluginOption[] {
-  return [
-    resolveFallback(),
-    mdx(),
-    pages(page),
-    react({ include: /\.(mdx|[jt]sx?)$/ }),
-  ];
+  return [resolveFallback(), pages(page), react()];
 }

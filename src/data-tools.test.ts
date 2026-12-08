@@ -8,6 +8,7 @@ import {
   tempHome,
   type Mcp,
   setReply,
+  tokenHeader,
 } from "./mcp-harness";
 import { QUERY_PREFIX, httpConnection } from "./query-wire";
 
@@ -137,6 +138,7 @@ test.skipIf(!N6KD)(
     const page = setReply(reply.text);
     const rows = await httpConnection(
       new URL(`${QUERY_PREFIX}${page.id}`, page.url).href,
+      tokenHeader(page.url),
     ).query("SELECT count(*) AS n FROM memory.main.t");
     expect(rows.toArray()[0]?.toJSON()).toEqual({ n: 3n });
 
@@ -150,6 +152,7 @@ test.skipIf(!N6KD)(
     const [{ url }] = JSON.parse(after.text) as { url: string }[];
     const reread = await httpConnection(
       new URL(`${QUERY_PREFIX}${page.id}`, url).href,
+      tokenHeader(url),
     ).query("SELECT count(*) AS n FROM memory.main.t");
     expect(reread.toArray()[0]?.toJSON()).toEqual({ n: 3n });
 

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { ROOT, TEST_AUTH } from "./auth-kit";
 import { startServer, type ServedPage, type Server, type Site } from "./server";
 
 const servers: Server[] = [];
@@ -23,6 +24,7 @@ test("login passes returnTo, callback redirects back to it", async () => {
   const server = await startServer(site, {
     hostname: "127.0.0.1",
     port: 0,
+    auth: TEST_AUTH,
     origins: [],
     login: async (alias, page, returnTo) => {
       seen.push([alias, page, returnTo]);
@@ -39,7 +41,7 @@ test("login passes returnTo, callback redirects back to it", async () => {
 
   const login = await fetch(
     `${server.url}_n6k/login/nyc?page=p&returnTo=${encodeURIComponent("http://127.0.0.1:3000/")}`,
-    { redirect: "manual" },
+    { redirect: "manual", headers: ROOT },
   );
   expect(login.status).toBe(303);
   expect(login.headers.get("location")).toBe(
@@ -88,6 +90,7 @@ test("a page that needs sign-in is replaced by one login per server", async () =
   const server = await startServer(gatedSite(), {
     hostname: "127.0.0.1",
     port: 0,
+    auth: TEST_AUTH,
     origins: [],
     ssr: false,
     signIn: (url) =>
@@ -100,7 +103,7 @@ test("a page that needs sign-in is replaced by one login per server", async () =
   });
   servers.push(server);
 
-  const res = await fetch(server.url);
+  const res = await fetch(server.url, { headers: ROOT });
   expect(res.status).toBe(200);
   const html = await res.text();
   expect(html).not.toContain('<div id="root">');
@@ -109,7 +112,9 @@ test("a page that needs sign-in is replaced by one login per server", async () =
     `/_n6k/login/a?page=p&amp;returnTo=${encodeURIComponent(server.url)}`,
   );
 
-  const signIns = await fetch(`${server.url}_n6k/sign-in/p`);
+  const signIns = await fetch(`${server.url}_n6k/sign-in/p`, {
+    headers: ROOT,
+  });
   expect(await signIns.json()).toEqual([
     { issuer: "http://idp/realms/contoso", alias: "a" },
   ]);
@@ -119,12 +124,13 @@ test("an unreachable source does not hold the page back", async () => {
   const server = await startServer(gatedSite(), {
     hostname: "127.0.0.1",
     port: 0,
+    auth: TEST_AUTH,
     origins: [],
     ssr: false,
     signIn: () => Promise.reject(new Error("unreachable")),
   });
   servers.push(server);
-  const res = await fetch(server.url);
+  const res = await fetch(server.url, { headers: ROOT });
   expect(await res.text()).toContain('<div id="root">');
 });
 
@@ -134,70 +140,109 @@ test("logout route signs out on POST only", async () => {
   const server = await startServer(site, {
     hostname: "127.0.0.1",
     port: 0,
+    auth: TEST_AUTH,
     origins: [],
     logout: async () => {
       calls++;
     },
   });
   servers.push(server);
-  const get = await fetch(`${server.url}_n6k/logout`);
+  const get = await fetch(`${server.url}_n6k/logout`, { headers: ROOT });
   expect(get.status).toBe(405);
-  const post = await fetch(`${server.url}_n6k/logout`, { method: "POST" });
+  const post = await fetch(`${server.url}_n6k/logout`, {
+    method: "POST",
+    headers: ROOT,
+  });
   expect(post.status).toBe(200);
   expect(calls).toBe(1);
 });
 
-const CROSS_SITE = { "sec-fetch-site": "cross-site", "sec-fetch-mode": "cors" };
+const ROUTES: [string, RequestInit][] = [
+  ["", {}],
+  ["_n6k/page/p", {}],
+  ["_n6k/query/p", { method: "POST", body: "select 1" }],
+  ["_n6k/status/p", {}],
+  ["_n6k/sign-in/p", {}],
+  ["_n6k/source/p", {}],
+  ["_n6k/login/a?page=p", {}],
+  ["_n6k/logout", { method: "POST" }],
+];
 
-test("data routes refuse another site's page unless it sends the view key", async () => {
+async function gated(): Promise<Server> {
   const server = await startServer(gatedSite(), {
     hostname: "127.0.0.1",
     port: 0,
     origins: ["*"],
+    auth: TEST_AUTH,
     ssr: false,
-    viewKey: "vk",
     signIn: () => Promise.resolve(undefined),
     logout: async () => {},
   });
   servers.push(server);
-  const routes: [string, RequestInit][] = [
-    ["_n6k/query/p", { method: "POST", body: "select 1" }],
-    ["_n6k/status/p", {}],
-    ["_n6k/sign-in/p", {}],
-    ["_n6k/source/p", {}],
-    ["_n6k/logout", { method: "POST" }],
-  ];
-  for (const [route, init] of routes) {
-    const refused = await fetch(server.url + route, {
-      ...init,
-      headers: CROSS_SITE,
-    });
-    expect([route, refused.status]).toEqual([route, 403]);
-    const keyed = await fetch(server.url + route, {
-      ...init,
-      headers: { ...CROSS_SITE, "x-n6k-view-key": "vk" },
-    });
-    expect([route, keyed.status]).not.toEqual([route, 403]);
+  return server;
+}
+
+const status = (server: Server, route: string, init: RequestInit) =>
+  fetch(server.url + route, { redirect: "manual", ...init }).then((r) => [
+    route,
+    r.status,
+  ]);
+
+test("routes that carry the user's data refuse a request without a token", async () => {
+  const server = await gated();
+  for (const [route, init] of ROUTES) {
+    expect(await status(server, route, init)).toEqual([route, 403]);
+    expect(await status(server, route, { ...init, headers: ROOT })).not.toEqual(
+      [route, 403],
+    );
   }
-  const wrongKey = await fetch(`${server.url}_n6k/status/p`, {
-    headers: { ...CROSS_SITE, "x-n6k-view-key": "nope" },
-  });
-  expect(wrongKey.status).toBe(403);
 });
 
-test("a navigation from another site still opens the page", async () => {
-  const server = await startServer(gatedSite(), {
-    hostname: "127.0.0.1",
-    port: 0,
-    origins: [],
-    ssr: false,
-    signIn: () => Promise.resolve(undefined),
+test("a page token opens only its own page", async () => {
+  const server = await gated();
+  const own = { "x-n6k-token": TEST_AUTH.pageToken("p") };
+  const other = { "x-n6k-token": TEST_AUTH.pageToken("q") };
+  for (const [route, init] of ROUTES) {
+    expect(await status(server, route, { ...init, headers: own })).not.toEqual([
+      route,
+      403,
+    ]);
+    if (route !== "_n6k/logout")
+      expect(await status(server, route, { ...init, headers: other })).toEqual([
+        route,
+        403,
+      ]);
+  }
+  const forged = { "x-n6k-token": `${TEST_AUTH.pageToken("p")}x` };
+  expect(await status(server, "_n6k/status/p", { headers: forged })).toEqual([
+    "_n6k/status/p",
+    403,
+  ]);
+});
+
+test("a ?token= navigation is traded for a session cookie", async () => {
+  const server = await gated();
+  const opened = await fetch(`${server.url}?token=${TEST_AUTH.root}`, {
+    redirect: "manual",
   });
-  servers.push(server);
-  const res = await fetch(server.url, {
-    headers: { "sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate" },
+  expect(opened.status).toBe(303);
+  expect(opened.headers.get("location")).toBe("/");
+  const cookie = opened.headers.get("set-cookie") ?? "";
+  expect(cookie).toContain("HttpOnly");
+  expect(cookie).toContain("SameSite=Strict");
+  const session = cookie.split(";", 1)[0]!;
+  const page = await fetch(server.url, { headers: { cookie: session } });
+  expect(page.status).toBe(200);
+  const stale = await fetch(server.url, {
+    headers: { cookie: `${session}x` },
   });
-  expect(res.status).toBe(200);
-  const read = await fetch(server.url, { headers: CROSS_SITE });
-  expect(read.status).toBe(403);
+  expect(stale.status).toBe(403);
+});
+
+test("the sign-in callback and Vite's modules answer without a token", async () => {
+  const server = await gated();
+  const callback = await fetch(`${server.url}_n6k/callback?code=x`);
+  expect(callback.status).not.toBe(403);
+  const client = await fetch(`${server.url}@vite/client`);
+  expect(client.status).toBe(200);
 });

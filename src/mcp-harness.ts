@@ -1,6 +1,8 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
+import { tokenFile } from "./auth";
+import { TOKEN_HEADER, TOKEN_PARAM } from "./request";
 import { mcpConfigFile, mcpPagesDir, mcpStateDir } from "./paths";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
@@ -146,4 +148,16 @@ export function spawnMcp(
 export function setReply(text: string): { id: string; url: string } {
   const [first = "", second = ""] = text.split("\n");
   return { id: first.replace(/^id: /, ""), url: second };
+}
+
+// The page token in a URL a tool returned, as the request header routes take.
+export function tokenHeader(url: string): Record<string, string> {
+  const token = new URL(url).searchParams.get(TOKEN_PARAM);
+  return token === null ? {} : { [TOKEN_HEADER]: token };
+}
+
+// The root secret the servers under `home` take, as a bearer header.
+export function rootHeader(home: string): Record<string, string> {
+  const root = readFileSync(tokenFile({ HOME: home }), "utf8").trim();
+  return { authorization: `Bearer ${root}` };
 }

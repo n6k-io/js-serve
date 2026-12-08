@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { SRC_DIR } from "./paths";
+import { ROOT, TEST_AUTH } from "./auth-kit";
 import {
   startServer,
   type ServeOptions,
@@ -43,13 +44,20 @@ async function serve(options: Partial<ServeOptions> = {}): Promise<Server> {
       resolve: () => ({ kind: "page", page, rest: "/" }),
       page: (key) => (key === "" ? page : undefined),
     },
-    { hostname: "127.0.0.1", port: 0, origins: [], ...options },
+    {
+      hostname: "127.0.0.1",
+      port: 0,
+      origins: [],
+      auth: TEST_AUTH,
+      ...options,
+    },
   );
   servers.push(server);
   return server;
 }
 
-const get = (url: string) => fetch(url).then((r) => r.text());
+const get = (url: string) =>
+  fetch(url, { headers: ROOT }).then((r) => r.text());
 
 const rootOf = (html: string) =>
   html.slice(

@@ -1,5 +1,4 @@
 import path from "node:path";
-import type { ComponentType, ReactNode } from "react";
 import { renderToReadableStream } from "react-dom/server";
 import { isRunnableDevEnvironment, type ViteDevServer } from "vite";
 import { dehydrate, type Query, type QueryClient } from "@tanstack/react-query";
@@ -9,20 +8,19 @@ import { pageCss } from "./css";
 import { FAVICON } from "./files-route";
 import { SRC_DIR } from "./paths";
 import { newQueryClient } from "./query-client";
+import { pageData } from "./page-data";
+import type { Layout as PageLayout, PageView } from "./page-view";
 import {
   CLIENT_DATA,
+  PAGE_ID,
+  SSR_STYLE_ATTR,
   STATE_ID,
   SUMMARY_ID,
   type ServerRender,
 } from "./request";
 import { DATA_TIMEOUT_MS, type Engine, type ServerData } from "./server-data";
 import type Root from "./root";
-import {
-  SSR_STYLE_ATTR,
-  entryUrl,
-  type LayoutProps,
-  type PageSource,
-} from "./vite-plugin";
+import { entryUrl, type PageSource } from "./vite-plugin";
 import { messageOf } from "./errors";
 
 const ROOT_DIV = `<div id="root"></div>`;
@@ -45,6 +43,8 @@ export function shell(page: PageSource & { title: string }): string {
 
 type Rendered = {
   markup: string;
+  // The page as data, embedded for the client to hydrate from.
+  page: string;
   css: string;
   state?: string;
   reads: number;
@@ -117,29 +117,27 @@ async function renderPage(
   const env = vite.environments.ssr;
   if (!isRunnableDevEnvironment(env))
     throw new Error("vite: the ssr environment cannot run modules");
-  const [root, layout, mdx, css] = await Promise.all([
+  const [root, layout, view, css, parsed] = await Promise.all([
     env.runner.import(path.join(SRC_DIR, "root.tsx")),
     env.runner.import(page.layout),
-    env.runner.import(page.file),
+    env.runner.import(path.join(SRC_DIR, "page-view.tsx")),
     pageCss(page.file, page.layout),
+    pageData(page),
   ]);
   const RootView: typeof Root = root.default;
-  const Layout: ComponentType<LayoutProps & { children: ReactNode }> =
-    layout.default;
-  const Page: ComponentType = mdx.default;
+  const Layout: PageLayout = layout.default;
+  const View: typeof PageView = view.PageView;
   const client = newQueryClient();
   const abort = new AbortController();
   const stream = await renderToReadableStream(
     <RootView
       page={page.key}
-      aliases={Object.keys(page.dataSources().data)}
+      aliases={parsed.data.aliases}
       client={client}
       server={engine ?? { connect: pending }}
       search={search}
     >
-      <Layout {...page.layoutProps}>
-        <Page />
-      </Layout>
+      <View data={parsed.data} Layout={Layout} />
     </RootView>,
     {
       signal: abort.signal,
@@ -165,7 +163,7 @@ async function renderPage(
   const state = engine
     ? serialize(dehydrate(client, { shouldDehydrateQuery: succeeded }))
     : undefined;
-  return { markup, css, state, ...countReads(client) };
+  return { markup, page: json(parsed.data), css, state, ...countReads(client) };
 }
 
 const CHECK_WAIT_MS = 1000;
@@ -241,13 +239,13 @@ export async function withServerRender(
   summary.ms = Math.round(performance.now() - started);
   const info = script(SUMMARY_ID, json(summary));
   if (!rendered) return shell.replace(ROOT_DIV, () => `${ROOT_DIV}${info}`);
-  const { markup, state } = rendered;
+  const { markup, state, page: pageJson } = rendered;
   const css = rendered.css.replaceAll("</style", String.raw`<\/style`);
   return shell
     .replace("</head>", () => `<style ${SSR_STYLE_ATTR}>${css}</style></head>`)
     .replace(
       ROOT_DIV,
       () =>
-        `<div id="root">${markup}</div>${state ? script(STATE_ID, state) : ""}${info}`,
+        `<div id="root">${markup}</div>${script(PAGE_ID, pageJson)}${state ? script(STATE_ID, state) : ""}${info}`,
     );
 }

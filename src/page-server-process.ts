@@ -1,6 +1,7 @@
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { Auth } from "./auth";
 import { codeOf } from "./errors";
 import { SERVER_LOG } from "./log";
 import {
@@ -14,21 +15,26 @@ import { PagesError } from "./pages";
 import { SRC_DIR, STATE_DIR } from "./paths";
 import type { ServeOptions } from "./server";
 
-type Optional = "viewKey" | "started" | "config" | "pagesDir" | "layout";
+type Optional = "started" | "config" | "pagesDir" | "layout";
 export type Running = Required<Omit<LockInfo, Optional>> &
   Pick<LockInfo, Optional>;
 
 const START_TIMEOUT_MS = 60_000;
 const CLI = path.join(SRC_DIR, "cli.ts");
 
+// The control API takes the root secret, which only the user can read.
+export function controlHeaders(): Record<string, string> {
+  return { authorization: `Bearer ${Auth.load().root}` };
+}
+
 function running(lock: LockInfo | undefined): lock is Running {
-  return lock?.url !== undefined && lock.token !== undefined;
+  return lock?.url !== undefined;
 }
 
 async function healthy(lock: Running): Promise<boolean> {
   try {
     const res = await fetch(new URL(`${CONTROL_PREFIX}health`, lock.url), {
-      headers: { authorization: `Bearer ${lock.token}` },
+      headers: controlHeaders(),
     });
     return res.ok;
   } catch (err) {
@@ -98,7 +104,7 @@ export async function findOrStartServer(
 export async function stopServer(lock: Running): Promise<void> {
   const res = await fetch(new URL(`${CONTROL_PREFIX}shutdown`, lock.url), {
     method: "POST",
-    headers: { authorization: `Bearer ${lock.token}` },
+    headers: controlHeaders(),
   });
   if (!res.ok) throw new PagesError(await res.text());
   for (let i = 0; i < 100 && alive(lock.pid); i++) await Bun.sleep(100);
@@ -109,7 +115,7 @@ export async function stopServer(lock: Running): Promise<void> {
 // How many PageServerClients hold a connection to it; undefined from a server older than the count.
 export async function clientCount(lock: Running): Promise<number | undefined> {
   const res = await fetch(new URL(`${CONTROL_PREFIX}clients`, lock.url), {
-    headers: { authorization: `Bearer ${lock.token}` },
+    headers: controlHeaders(),
   });
   return res.ok ? Number(await res.text()) : undefined;
 }

@@ -16,7 +16,6 @@ type PagesFlags = Omit<ServerFlags, "port"> & {
   log?: string;
   lock?: string;
   control?: boolean;
-  viewKey?: boolean;
   exitWhenIdle?: boolean;
   mcp?: boolean;
 };
@@ -43,7 +42,6 @@ function pagesOptions(flags: PagesFlags): PagesOptions {
     logFile: flags.log ?? (mcp ? SERVER_LOG : undefined),
     lock,
     serveControl: control,
-    withViewKey: flags.viewKey ?? mcp,
     exitWhenIdle,
   };
 }
@@ -68,7 +66,6 @@ export function registerPages(program: Command, ctx: Context): void {
       "write this lock file, where mcp processes find the server; needs --control",
     )
     .option("--control", "serve the control API mcp processes use")
-    .option("--view-key", "let the MCP panel read the data routes")
     .option(
       "--exit-when-idle",
       "exit once no mcp process has held a control connection for 30s; needs --control",
@@ -76,7 +73,7 @@ export function registerPages(program: Command, ctx: Context): void {
     .addOption(
       new Option(
         "--mcp",
-        "every MCP default: --lock, --control, --view-key, --exit-when-idle, --origin '*', MCP's pages dir, config and log, port 54761",
+        "every MCP default: --lock, --control, --exit-when-idle, --origin '*', MCP's pages dir, config and log, port 54761",
       ).hideHelp(),
     )
     .action(async (flags: PagesFlags) => {

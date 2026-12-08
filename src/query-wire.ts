@@ -3,7 +3,6 @@ import type { ConnectionLike } from "@n6k.io/ui/lib/duckdb/types";
 export const QUERY_PREFIX = "/_n6k/query/";
 
 export const TAG = "$n6k";
-export const VIEW_KEY_HEADER = "x-n6k-view-key";
 
 export type QueryReply = {
   fields: { name: string; type: { typeId: number; scale?: number } }[];

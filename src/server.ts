@@ -8,7 +8,7 @@ import {
   serveSource,
 } from "./files-route";
 import { invalidateCss } from "./css";
-import { crossSite } from "./isolation";
+import { ANY_PAGE, type Auth } from "./auth";
 import type { Logger } from "./log";
 import type { LoginStatus } from "./oidc";
 import {
@@ -26,6 +26,7 @@ import {
   serveStatus,
 } from "./sign-in-route";
 import { serveSite } from "./site-route";
+import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender } from "./ssr";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
@@ -44,6 +45,9 @@ import {
 
 export type ServedPage = PageSource & { title: string };
 
+// True when the request may not reach the page's (or, without one, the server's) routes.
+export type Refused = (page?: string | typeof ANY_PAGE) => boolean;
+
 type Resolved =
   | { kind: "page"; page: ServedPage; rest: string }
   | { kind: "redirect"; to: string }
@@ -61,8 +65,6 @@ export type ServeOptions = {
   // Undefined when the server at url offers no sign-in.
   signIn?: (url: string) => Promise<LoginStatus | undefined>;
   log?: Logger;
-  // Lets the MCP panel, on its host's origin, read the data routes.
-  viewKey?: string;
   ssr?: boolean;
   // login resolves to the issuer's authorize URL; callback to who signed in.
   login?: (alias: string, page: string, returnTo?: string) => Promise<string>;
@@ -84,6 +86,9 @@ export type ServeOptions = {
     url: URL,
   ) => Promise<boolean>;
 };
+
+// What a running server needs beyond its options: the user's root secret.
+export type Serving = ServeOptions & { auth: Auth };
 
 export type Server = {
   url: string;
@@ -131,7 +136,7 @@ function logRequest(
   });
 }
 
-function routes(site: Site, options: ServeOptions, data: ServerData): Plugin {
+function routes(site: Site, options: Serving, data: ServerData): Plugin {
   const handle = async (
     vite: ViteDevServer,
     req: IncomingMessage,
@@ -139,15 +144,25 @@ function routes(site: Site, options: ServeOptions, data: ServerData): Plugin {
     next: () => void,
   ): Promise<void> => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "n6k"}`);
+    res.setHeader("Referrer-Policy", "no-referrer");
     if (options.control && (await options.control(req, res, url))) return;
     const { pathname } = url;
     if (options.log && !isAsset(pathname))
       logRequest(options.log, req, res, pathname);
-    const check = () => crossSite(req, options.viewKey);
+    const port = req.socket.localPort ?? 0;
+    const check: Refused = (page) => !options.auth.allows(req, url, port, page);
     if (pathname.startsWith(LOGIN_PREFIX))
       return serveLogin(options, res, url, check);
     if (pathname === CALLBACK_PATH) return serveCallback(options, res, url);
-    if (pathname === LOGOUT_PATH) return serveLogout(options, req, res, check);
+    if (pathname === LOGOUT_PATH)
+      return serveLogout(options, req, res, () => check(ANY_PAGE));
+    if (pathname.startsWith(PAGE_PREFIX))
+      return servePageData(
+        site,
+        res,
+        pathname.slice(PAGE_PREFIX.length),
+        check,
+      );
     if (pathname.startsWith(SIGN_IN_PREFIX))
       return serveSignIns(site, options, res, pathname, check);
     if (pathname.startsWith(STATUS_PREFIX))
@@ -169,7 +184,8 @@ function routes(site: Site, options: ServeOptions, data: ServerData): Plugin {
         check,
       );
     if (pathname === "/favicon.ico") return serveFavicon(res);
-    if (await serveSite(vite, site, options, res, url, check, data)) return;
+    if (await serveSite(vite, site, options, res, url, check, data, port))
+      return;
     if (serveFont(res, pathname)) return;
     next();
   };
@@ -186,7 +202,7 @@ function routes(site: Site, options: ServeOptions, data: ServerData): Plugin {
 
 export async function startServer(
   site: Site,
-  options: ServeOptions,
+  options: Serving,
 ): Promise<Server> {
   const data = options.data ?? NO_DATA;
   const vite = await createServer({

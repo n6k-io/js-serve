@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { LoginStatus } from "./oidc";
 import { scopeOf } from "./saved-logins";
-import { REFUSED } from "./isolation";
+import { REFUSED } from "./auth";
 import {
   LOGIN_PREFIX,
   SIGN_IN_CSS,
@@ -13,7 +13,7 @@ import {
   signInMarkup,
   type SignIn,
 } from "./sign-in";
-import { send, type ServeOptions, type Site } from "./server";
+import { send, type Refused, type ServeOptions, type Site } from "./server";
 import type { ServerData } from "./server-data";
 import type { DataSources } from "./vite-plugin";
 import { messageOf } from "./errors";
@@ -98,10 +98,10 @@ export async function serveSignIns(
   options: ServeOptions,
   res: ServerResponse,
   pathname: string,
-  refused: () => boolean,
+  refused: Refused,
 ): Promise<void> {
-  if (refused()) return send(res, 403, REFUSED);
   const key = decodeURIComponent(pathname.slice(SIGN_IN_PREFIX.length));
+  if (refused(key)) return send(res, 403, REFUSED);
   const served = site.page(key);
   if (!served) return send(res, 404, `no page ${key}`);
   const signIns = await signInsNeeded(options, served.dataSources());
@@ -117,10 +117,10 @@ export async function serveStatus(
   data: ServerData,
   res: ServerResponse,
   pathname: string,
-  refused: () => boolean,
+  refused: Refused,
 ): Promise<void> {
-  if (refused()) return send(res, 403, REFUSED);
   const key = decodeURIComponent(pathname.slice(STATUS_PREFIX.length));
+  if (refused(key)) return send(res, 403, REFUSED);
   const served = site.page(key);
   if (!served) return send(res, 404, `no page ${key}`);
   const sources = served.dataSources();
@@ -146,15 +146,16 @@ export async function serveLogin(
   options: ServeOptions,
   res: ServerResponse,
   url: URL,
-  refused: () => boolean,
+  refused: Refused,
 ): Promise<void> {
-  if (refused()) return send(res, 403, REFUSED);
+  const page = url.searchParams.get("page") ?? "";
+  if (refused(page)) return send(res, 403, REFUSED);
   if (!options.login) return send(res, 404, "sign-in is not offered here");
   const alias = decodeURIComponent(url.pathname.slice(LOGIN_PREFIX.length));
   try {
     const to = await options.login(
       alias,
-      url.searchParams.get("page") ?? "",
+      page,
       url.searchParams.get("returnTo") ?? undefined,
     );
     res.writeHead(303, { Location: to, "Cache-Control": "no-store" });

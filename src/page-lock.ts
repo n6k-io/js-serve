@@ -13,8 +13,6 @@ export type LockInfo = {
   pid: number;
   port?: number;
   url?: string;
-  token?: string;
-  viewKey?: string;
   version?: string;
   // ms since the epoch.
   started?: number;

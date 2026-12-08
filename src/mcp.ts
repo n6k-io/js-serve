@@ -106,7 +106,7 @@ export function startMcp(
       return panel()
         ? shown(
             await pages.baseUrl(),
-            await pages.viewKey(),
+            pages.pageToken(id),
             id,
             withIssues(`id: ${id}`, issues),
           )

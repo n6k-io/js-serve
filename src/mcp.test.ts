@@ -14,6 +14,7 @@ import {
   tempHome,
   type Mcp,
 } from "./mcp-harness";
+import { PAGE_PREFIX } from "./request";
 import { entryUrl } from "./vite-plugin";
 
 let cleanup: (() => void)[] = [];
@@ -37,27 +38,40 @@ function started(dir: string): Mcp {
   return mcp;
 }
 
+// A URL a tool returned, without its token, and the token as a request header.
+function split(url: string | URL): [URL, Record<string, string>] {
+  const bare = new URL(url);
+  const token = bare.searchParams.get("token");
+  bare.searchParams.delete("token");
+  return [bare, token === null ? {} : { "x-n6k-token": token }];
+}
+
+const bare = (url: string) => split(url)[0].href;
+
 async function status(url: string | URL): Promise<number> {
-  const res = await fetch(url);
+  const [at, headers] = split(url);
+  const res = await fetch(at, { headers, redirect: "manual" });
   return res.status;
 }
 
 async function body(url: string | URL): Promise<string> {
-  const res = await fetch(url);
+  const [at, headers] = split(url);
+  const res = await fetch(at, { headers });
   return res.text();
 }
 
+const keyOf = (pageUrl: string) => new URL(pageUrl).pathname.split("/", 2)[1]!;
+
 function entry(pageUrl: string): Promise<string> {
-  const key = new URL(pageUrl).pathname.split("/", 2)[1]!;
-  return body(new URL(entryUrl(key), pageUrl));
+  return body(new URL(entryUrl(keyOf(pageUrl)), pageUrl));
 }
 
-async function compiled(pageUrl: string): Promise<string> {
-  const mdx = /import Page from "([^"]+\.mdx[^"]*)"/.exec(
-    await entry(pageUrl),
-  )?.[1];
-  expect(mdx).toBeDefined();
-  return body(new URL(mdx!, pageUrl));
+// The page as data, read with the URL's page token.
+function pageJson(pageUrl: string): Promise<string> {
+  const [at, headers] = split(pageUrl);
+  return fetch(new URL(PAGE_PREFIX + keyOf(pageUrl), at), { headers }).then(
+    (r) => r.text(),
+  );
 }
 
 async function exited(pid: number, ms: number): Promise<boolean> {
@@ -102,15 +116,22 @@ test("mcp adds, stores and removes pages", async () => {
   expect(set.isError).toBe(false);
   const { id: p, url } = setReply(set.text);
   expect(p).toMatch(/^[0-9a-z]{12}$/);
-  expect(url).toMatch(new RegExp(`^http://.*/${p}/$`));
+  expect(url).toMatch(new RegExp(`^http://.*/${p}/\\?token=`));
   expect(await status(url)).toBe(200);
+  expect(await status(bare(url))).toBe(403);
+  const [jsonUrl] = split(new URL(PAGE_PREFIX + p, url));
+  expect(await status(jsonUrl)).toBe(403);
   const entryCode = await entry(url);
+  expect(entryCode).not.toContain("one");
+  const client = /"([^"]+page-client\.tsx)"/.exec(entryCode)?.[1];
+  expect(client).toBeDefined();
+  const clientCode = await body(new URL(client!, url));
   const deps = [
-    ...entryCode.matchAll(/"(\/node_modules\/\.vite\/deps\/[^"]+)"/g),
+    ...clientCode.matchAll(/"(\/node_modules\/\.vite\/deps\/[^"]+)"/g),
   ].map((m) => m[1]!);
   expect(deps.length).toBeGreaterThan(0);
   for (const dep of deps) expect(await status(new URL(dep, url))).toBe(200);
-  expect(await compiled(url)).toContain("one");
+  expect(await pageJson(url)).toContain("one");
   const stored = path.join(pagesDir(dir), `${p}.mdx`);
   expect(readFileSync(stored, "utf8")).toBe("# one");
 
@@ -118,8 +139,9 @@ test("mcp adds, stores and removes pages", async () => {
     page: p,
     mdx: "---\ntitle: Weekly two\n---\n# two",
   });
-  expect(setReply(replaced.text)).toEqual({ id: p, url });
-  expect(await compiled(url)).toContain("two");
+  const again = setReply(replaced.text);
+  expect([again.id, bare(again.url)]).toEqual([p, bare(url)]);
+  expect(await pageJson(url)).toContain("two");
   const html = await body(url);
   expect(html).toContain("<title>Weekly two</title>");
   expect(html).toMatch(/aria-current="page"[^>]*>Weekly two</);
@@ -140,6 +162,12 @@ test("mcp adds, stores and removes pages", async () => {
   const bad = setReply(broken.text).id;
   expect(bad).toMatch(/^[0-9a-z]{12}$/);
   expect(await failed("set_page", { path: "/x.mdx" })).toBe(true);
+  const imported = await mcp.call("set_page", {
+    mdx: 'import fs from "node:fs";\n\n# x\n',
+  });
+  expect(imported.isError).toBe(true);
+  expect(imported.text).toContain("import is not allowed");
+  await mcp.call("remove_page", { page: setReply(imported.text).id });
 
   await Bun.write(
     configFile(dir),
@@ -148,9 +176,9 @@ test("mcp adds, stores and removes pages", async () => {
   const attached = await mcp.call("set_page", { mdx: "# d\n" });
   expect(attached.isError).toBe(false);
   const { id: d, url: dUrl } = setReply(attached.text);
-  const dEntry = await entry(dUrl);
-  expect(dEntry).toContain('aliases: ["db"]');
-  expect(dEntry).not.toContain("ws://127.0.0.1");
+  const dJson = await pageJson(dUrl);
+  expect(dJson).toContain('"aliases":["db"]');
+  expect(dJson).not.toContain("ws://127.0.0.1");
   expect(
     await failed("set_page", {
       mdx: "---\nattach:\n  db: ws://x/ws\n---\n# e\n",
@@ -164,10 +192,11 @@ test("mcp adds, stores and removes pages", async () => {
     url: string;
   }[];
   expect(pages.map((x) => x.page).toSorted()).toEqual([bad, d, p].toSorted());
-  expect(pages.find((x) => x.page === p)).toEqual({
+  const listedP = pages.find((x) => x.page === p)!;
+  expect({ ...listedP, url: bare(listedP.url) }).toEqual({
     page: p,
     title: "Weekly two",
-    url,
+    url: bare(url),
   });
 
   expect(await failed("remove_page", { page: p })).toBe(false);
@@ -191,8 +220,13 @@ test("every mcp process shares one page server; pages outlive it", async () => {
   const set = await a.call("set_page", { mdx: "# shared" });
   const shared = setReply(set.text);
   const fromB = await b.call("list_pages");
-  expect(JSON.parse(fromB.text)).toEqual([
-    { page: shared.id, title: shared.id, url: shared.url },
+  const listed = JSON.parse(fromB.text) as {
+    page: string;
+    title: string;
+    url: string;
+  }[];
+  expect(listed.map((x) => ({ ...x, url: bare(x.url) }))).toEqual([
+    { page: shared.id, title: shared.id, url: bare(shared.url) },
   ]);
 
   const lock = JSON.parse(readFileSync(lockFile(dir), "utf8")) as {
@@ -215,7 +249,7 @@ test("every mcp process shares one page server; pages outlive it", async () => {
   const after = await again.call("list_pages");
   const relisted = JSON.parse(after.text) as { page: string; url: string }[];
   expect(relisted.map((x) => x.page)).toEqual([shared.id]);
-  expect(await compiled(relisted[0]!.url)).toContain("shared");
+  expect(await pageJson(relisted[0]!.url)).toContain("shared");
 }, 120_000);
 
 test("mcp documents components and renders controls", async () => {
@@ -248,7 +282,7 @@ test("mcp documents components and renders controls", async () => {
     mdx: '::Slider[n]{label="N" min=1 max=10 default=5}\n\nValue {n}\n',
   });
   expect(leaf.isError).toBe(false);
-  expect(await compiled(setReply(leaf.text).url)).toContain("Controls");
+  expect(await pageJson(setReply(leaf.text).url)).toContain("Controls");
 
   const container = await mcp.call("set_page", {
     mdx: [

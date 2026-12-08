@@ -1,5 +1,5 @@
 import { App } from "@modelcontextprotocol/ext-apps";
-import { VIEW_KEY_HEADER } from "../query-wire";
+import { TOKEN_HEADER, TOKEN_PARAM } from "../request";
 import {
   LOGOUT_PATH,
   SIGN_IN_CSS,
@@ -21,7 +21,7 @@ const app = new App(
 
 let shown = 0;
 
-type Shown = { base: string; page: string; viewKey: string; turn: number };
+type Shown = { base: string; page: string; token: string; turn: number };
 
 function root(): HTMLElement {
   const el = document.querySelector<HTMLElement>("#root");
@@ -47,10 +47,10 @@ function modulesOf(content: unknown): string[] | undefined {
   return content.modules.filter((m): m is string => typeof m === "string");
 }
 
-async function signInsFor({ base, page, viewKey }: Shown): Promise<SignIn[]> {
+async function signInsFor({ base, page, token }: Shown): Promise<SignIn[]> {
   const res = await fetch(
     new URL(SIGN_IN_PREFIX + encodeURIComponent(page), base),
-    { cache: "no-store", headers: { [VIEW_KEY_HEADER]: viewKey } },
+    { cache: "no-store", headers: { [TOKEN_HEADER]: token } },
   );
   if (!res.ok) throw new Error(`sign-in check: ${await res.text()}`);
   const signIns: SignIn[] = await res.json();
@@ -58,8 +58,13 @@ async function signInsFor({ base, page, viewKey }: Shown): Promise<SignIn[]> {
 }
 
 // An overlay, not #root's content: once the page is imported, React owns #root.
-function showSignIn({ base, page }: Shown, signIns: SignIn[]): void {
-  const href = (alias: string) => new URL(loginPath(alias, page), base).href;
+function showSignIn({ base, page, token }: Shown, signIns: SignIn[]): void {
+  // Opened in the browser, outside the panel: the token goes in the link.
+  const href = (alias: string) => {
+    const url = new URL(loginPath(alias, page), base);
+    url.searchParams.set(TOKEN_PARAM, token);
+    return url.href;
+  };
   let overlay = document.querySelector<HTMLElement>(`#${OVERLAY_ID}`);
   if (!overlay) {
     overlay = document.createElement("div");
@@ -103,7 +108,7 @@ async function whenSignedIn(at: Shown): Promise<boolean> {
 async function signOut(at: Shown): Promise<void> {
   const res = await fetch(new URL(LOGOUT_PATH, at.base), {
     method: "POST",
-    headers: { [VIEW_KEY_HEADER]: at.viewKey },
+    headers: { [TOKEN_HEADER]: at.token },
   });
   if (!res.ok) throw new Error(`sign out: ${await res.text()}`);
   await whenSignedIn(at);
@@ -115,20 +120,20 @@ app.ontoolresult = async (result) => {
   const modules = modulesOf(content);
   const page = stringField(content, "page");
   const url = stringField(content, "url");
-  const viewKey = stringField(content, "viewKey");
+  const token = stringField(content, "token");
   if (
     !modules?.length ||
     page === undefined ||
     url === undefined ||
-    viewKey === undefined
+    token === undefined
   )
     return fail("n6k: no page in tool result");
-  const at: Shown = { base: new URL("/", url).href, page, viewKey, turn };
+  const at: Shown = { base: new URL("/", url).href, page, token, turn };
   try {
     if (!(await whenSignedIn(at))) return;
     root().textContent = "";
     Object.assign(globalThis, {
-      [PANEL_FLAG]: viewKey,
+      [PANEL_FLAG]: token,
       [PANEL_SIGN_OUT]: () => signOut(at),
     });
     for (const module of modules) await import(/* @vite-ignore */ module);

@@ -1,9 +1,11 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { Auth, TOKEN_PARAM } from "./auth";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "./data-routes";
 import { DataCore, sessionData } from "./data-core";
 import { DataSession } from "./data-session";
 import { DEFAULT_LAYOUT } from "./paths";
+import { pageData } from "./page-data";
 import { PageStore } from "./page-store";
 import { nativeOrReason } from "./native";
 import { OidcLogins } from "./oidc";
@@ -27,12 +29,6 @@ type SetBody = { mdx: string };
 
 const json = { "Content-Type": "application/json" };
 
-function random(): string {
-  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
-    "base64url",
-  );
-}
-
 export type PagesOptions = ServeOptions & {
   // Log file; stderr without one.
   logFile?: string;
@@ -40,7 +36,6 @@ export type PagesOptions = ServeOptions & {
   lock?: string;
   // The /_n6k/control/* API mcp processes use.
   serveControl: boolean;
-  withViewKey: boolean;
   // Exit once no control connection has been held for the grace period.
   exitWhenIdle: boolean;
 };
@@ -51,8 +46,7 @@ export async function runPageServer(
   options: PagesOptions,
   version: string,
 ): Promise<void> {
-  const token = options.serveControl ? random() : undefined;
-  const viewKey = options.withViewKey ? random() : undefined;
+  const auth = Auth.load();
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
@@ -100,7 +94,12 @@ export async function runPageServer(
     for (const key of site.list()) reloadPage(server, key);
   };
   const redirectUri = () => new URL(CALLBACK_PATH, server.url).href;
-  const urlOf = (page: string) => new URL(`${page}/`, server.url).href;
+  // Opens the page in a browser: the token is traded for a session there.
+  const urlOf = (page: string) => {
+    const url = new URL(`${page}/`, server.url);
+    url.searchParams.set(TOKEN_PARAM, auth.pageToken(page));
+    return url.href;
+  };
 
   const hold = (req: IncomingMessage, res: ServerResponse) => {
     connections++;
@@ -123,6 +122,7 @@ export async function runPageServer(
     try {
       const { mdx }: SetBody = JSON.parse(await readBody(req));
       const page = await site.set(key, mdx);
+      await pageData(page);
       await checkPage(server, page);
       const issues = await server.check(page);
       send(res, 200, JSON.stringify({ url: urlOf(key), issues }), json);
@@ -169,7 +169,7 @@ export async function runPageServer(
     url: URL,
   ): Promise<boolean> => {
     if (!url.pathname.startsWith(CONTROL_PREFIX)) return false;
-    if (req.headers.authorization !== `Bearer ${token}`) {
+    if (!auth.isRoot(req)) {
       send(res, 403, "bad or missing control token");
       return true;
     }
@@ -227,7 +227,7 @@ export async function runPageServer(
 
   const server = await startServer(site, {
     ...options,
-    viewKey,
+    auth,
     ...(options.serveControl && { control }),
     data: sessionData(session),
     signIn: (url) => logins.status(url),
@@ -248,16 +248,21 @@ export async function runPageServer(
         pid: process.pid,
         port: server.port,
         url: server.url,
-        token,
-        viewKey,
         version,
         started: Date.now(),
         config: options.config,
         pagesDir: site.dir,
         layout: options.layout ?? DEFAULT_LAYOUT,
       }),
+      { mode: 0o600 },
     );
-  console.error(`n6k-serve pages ${server.url} (${site.dir})`);
+  if (lock !== undefined) chmodSync(lock, 0o600);
+  // Spawned for mcp, stderr is the log file: the secret stays out of it.
+  const open =
+    lock === undefined
+      ? `${server.url}?${TOKEN_PARAM}=${auth.root}`
+      : server.url;
+  console.error(`n6k-serve pages ${open} (${site.dir})`);
   log.info({ url: server.url, config: options.config, version }, "started");
 
   const stopped = Promise.withResolvers<void>();

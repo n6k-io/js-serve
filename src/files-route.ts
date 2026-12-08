@@ -3,8 +3,8 @@ import { createReadStream } from "node:fs";
 import type { ServerResponse } from "node:http";
 import { findFont } from "./assets";
 import { SRC_DIR } from "./paths";
-import { REFUSED } from "./isolation";
-import { send, type Site } from "./server";
+import { REFUSED } from "./auth";
+import { send, type Refused, type Site } from "./server";
 
 export const SOURCE_PREFIX = "/_n6k/source/";
 export const FAVICON = '<link rel="icon" href="/favicon.ico" />';
@@ -19,10 +19,11 @@ export async function serveSource(
   site: Site,
   res: ServerResponse,
   key: string,
-  refused: () => boolean,
+  refused: Refused,
 ): Promise<void> {
-  if (refused()) return send(res, 403, REFUSED);
-  const page = site.page(decodeURIComponent(key));
+  const name = decodeURIComponent(key);
+  if (refused(name)) return send(res, 403, REFUSED);
+  const page = site.page(name);
   if (!page) return send(res, 404, `no page ${key}`);
   send(res, 200, await Bun.file(page.file).text(), {
     "Content-Type": "text/plain; charset=utf-8",

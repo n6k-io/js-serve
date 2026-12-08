@@ -1,5 +1,6 @@
 import { CONTROL_PREFIX, PING_MS } from "./page-lock";
 import {
+  controlHeaders,
   findOrStartServer,
   stopServer,
   type Running,
@@ -12,7 +13,7 @@ import type {
   GetPromptResult,
   ReadResourceResult,
 } from "@modelcontextprotocol/client";
-import { VIEW_KEY_HEADER } from "./query-wire";
+import { Auth, TOKEN_HEADER, TOKEN_PARAM } from "./auth";
 import { SIGN_IN_PREFIX, loginPath, type SignIn } from "./sign-in";
 import type { ServeOptions } from "./server";
 
@@ -30,12 +31,10 @@ export class PageServerClient {
     return this.lock!.url;
   }
 
-  // Sent to the MCP panel, which reads this server's data routes from its host's origin.
-  async viewKey(): Promise<string> {
-    if (!this.lock) await this.connect();
-    const key = this.lock!.viewKey;
-    if (!key) throw new Error("page server has no view key; restart it");
-    return key;
+  // Sent to the MCP panel, which reads this page's routes from its host's origin,
+  // and put in links the user opens.
+  pageToken(page: string): string {
+    return Auth.load().pageToken(page);
   }
 
   // Finds the running page server or starts one; one attempt at a time.
@@ -70,7 +69,7 @@ export class PageServerClient {
     let reason: unknown = new Error("connection ended");
     try {
       const res = await fetch(new URL(`${CONTROL_PREFIX}connect`, lock.url), {
-        headers: { authorization: `Bearer ${lock.token}` },
+        headers: controlHeaders(),
         signal: abort.signal,
         timeout: false,
       });
@@ -102,7 +101,7 @@ export class PageServerClient {
     const lock = this.lock!;
     const res = await fetch(new URL(`${CONTROL_PREFIX}${route}`, lock.url), {
       ...init,
-      headers: { authorization: `Bearer ${lock.token}` },
+      headers: controlHeaders(),
     });
     const text = await res.text();
     if (!res.ok) throw new PagesError(text);
@@ -215,15 +214,16 @@ export class PageServerClient {
     const base = await this.baseUrl();
     const res = await fetch(
       new URL(SIGN_IN_PREFIX + encodeURIComponent(page), base),
-      { headers: { [VIEW_KEY_HEADER]: await this.viewKey() } },
+      { headers: { [TOKEN_HEADER]: this.pageToken(page) } },
     );
     const body = await res.text();
     if (!res.ok) throw new PagesError(body);
     const signIns: SignIn[] = JSON.parse(body);
-    return signIns.map(({ issuer, alias }) => ({
-      issuer,
-      url: new URL(loginPath(alias, page), base).href,
-    }));
+    return signIns.map(({ issuer, alias }) => {
+      const url = new URL(loginPath(alias, page), base);
+      url.searchParams.set(TOKEN_PARAM, this.pageToken(page));
+      return { issuer, url: url.href };
+    });
   }
 
   async listPages(): Promise<{ page: string; title: string; url: string }[]> {
