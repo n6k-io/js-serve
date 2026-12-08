@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { customAlphabet } from "nanoid";
 import { z } from "zod";
 import { describeComponent, searchComponents } from "./component-docs";
 import { PANEL_META, hasPanel, registerPanel, shown } from "./mcp-app/register";
@@ -7,12 +8,22 @@ import { INSTRUCTIONS } from "./mcp-instructions";
 import type { Logger } from "./log";
 import { registerData } from "./mcp-data";
 import { logTraffic } from "./mcp-log";
+import { PagesError } from "./pages";
 import type { PageServerClient } from "./page-server-client";
 
+const newPageId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
+
 const SET_PAGE_BASE =
-  "Add or replace a page from mdx content and build it. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
-const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.`;
-const SET_PAGE_URL = `${SET_PAGE_BASE} Returns the build error, if any, or the page's URL.`;
+  "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
+const SET_PAGE_CHECK =
+  "It is then rendered with 1s of data; the reply lists any render errors (`Component: message`), which break that part of the page: fix them and set_page again.";
+const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. ${SET_PAGE_CHECK} The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.`;
+const SET_PAGE_URL = `${SET_PAGE_BASE} Returns the build error, if any, or the page's URL. ${SET_PAGE_CHECK}`;
+
+const withIssues = (head: string, issues: string[]) =>
+  issues.length === 0
+    ? head
+    : [head, "Render issues:", ...issues.map((i) => `- ${i}`)].join("\n");
 
 function text(value: unknown) {
   return {
@@ -61,7 +72,7 @@ export function startMcp(
 
   mcp.registerTool(
     "list_pages",
-    { description: "List pages with their URLs." },
+    { description: "List pages: id, title and URL." },
     async () => text(await pages.listPages()),
   );
 
@@ -70,19 +81,38 @@ export function startMcp(
     "set_page",
     {
       description: SET_PAGE_PANEL,
-      inputSchema: z.object({ page: z.string(), mdx: z.string() }),
+      inputSchema: z.object({
+        mdx: z.string(),
+        page: z.string().optional(),
+      }),
       _meta: PANEL_META,
     },
     async ({ page, mdx }) => {
-      const url = await pages.setPage(page, mdx);
+      const listed = page === undefined ? [] : await pages.listPages();
+      if (page !== undefined && !listed.some((p) => p.page === page))
+        throw new PagesError(
+          `no page ${page}; omit page to add a new one, or list_pages for the ids`,
+        );
+      const id = page ?? newPageId();
+      let set: Awaited<ReturnType<typeof pages.setPage>>;
+      try {
+        set = await pages.setPage(id, mdx);
+      } catch (err) {
+        // The page is stored even when its build fails; the id lets the fix replace it.
+        throw new PagesError(
+          `id: ${id}\n${err instanceof Error ? err.message : String(err)}`,
+          { cause: err },
+        );
+      }
+      const { url, issues } = set;
       return panel()
         ? shown(
             await pages.baseUrl(),
             await pages.viewKey(),
-            page,
-            `set ${page}`,
+            id,
+            withIssues(`id: ${id}`, issues),
           )
-        : text(url);
+        : text(withIssues(`id: ${id}\n${url}`, issues));
     },
   );
   const panelParts = registerPanel(mcp, pages);

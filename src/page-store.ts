@@ -1,5 +1,5 @@
 import path from "node:path";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { FAVICON, sourceUrl } from "./files-route";
 import { PagesError, name } from "./pages";
 import { DEFAULT_LAYOUT, PAGES_DIR } from "./paths";
@@ -31,6 +31,11 @@ function checkNoAttach(content: string): void {
 }
 
 // Pages are `<page>.mdx` files in PAGES_DIR.
+// The first `# heading`, else the page id.
+function titleOf(mdx: string, page: string): string {
+  return /^#[ \t]+(.+?)[ \t#]*$/m.exec(mdx)?.[1] ?? page;
+}
+
 export class PageStore implements Site {
   private readonly entries = new Map<string, ServedPage>();
 
@@ -62,7 +67,7 @@ export class PageStore implements Site {
   private load(page: string): ServedPage {
     const file = path.join(PAGES_DIR, `${page}.mdx`);
     const served: ServedPage = {
-      title: page,
+      title: titleOf(readFileSync(file, "utf8"), page),
       key: page,
       file,
       layout: DEFAULT_LAYOUT,
@@ -80,6 +85,7 @@ export class PageStore implements Site {
     const existed = this.entries.has(page);
     await Bun.write(file, content);
     const served = this.entries.get(page) ?? this.load(page);
+    served.title = titleOf(content, page);
     if (existed) this.onChange(page);
     return served;
   }

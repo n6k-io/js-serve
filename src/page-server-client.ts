@@ -109,14 +109,16 @@ export class PageServerClient {
     return text;
   }
 
-  async setPage(page: string, mdx: string): Promise<string> {
-    const reply: { url: string } = JSON.parse(
+  async setPage(
+    page: string,
+    mdx: string,
+  ): Promise<{ url: string; issues: string[] }> {
+    return JSON.parse(
       await this.call(`pages/${encodeURIComponent(page)}`, {
         method: "PUT",
         body: JSON.stringify({ mdx }),
       }),
     );
-    return reply.url;
   }
 
   listServers(): Promise<string> {
@@ -235,8 +237,8 @@ export class PageServerClient {
     }));
   }
 
-  async listPages(): Promise<{ page: string; url: string }[]> {
-    const pages: { page: string; url: string }[] = JSON.parse(
+  async listPages(): Promise<{ page: string; title: string; url: string }[]> {
+    const pages: { page: string; title: string; url: string }[] = JSON.parse(
       await this.call("pages"),
     );
     return pages;

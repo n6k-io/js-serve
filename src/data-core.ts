@@ -8,6 +8,7 @@ import {
 import { DataRemotes } from "./data-remotes";
 import type { Logger } from "./log";
 import { ConfigFile, type McpConfig } from "./mcp-config";
+import { timed } from "./page-query";
 import {
   messageOf,
   sql,
@@ -129,7 +130,7 @@ export class DataCore {
     return failures;
   }
 
-  engine(): Promise<Lookup> {
+  engine(page: string): Promise<Lookup> {
     return this.serial(async () => {
       const failures: Record<string, string> = {};
       let config: McpConfig;
@@ -150,7 +151,10 @@ export class DataCore {
       } catch (err) {
         return { engine: undefined, failures, skipped: messageOf(err) };
       }
-      const engine: Engine = serverN6k(n.toWasmShape(created.conn), aliases);
+      const engine: Engine = serverN6k(
+        timed(created.conn, n.toWasmShape(created.conn), page, this.log),
+        aliases,
+      );
       return { engine, failures };
     });
   }
@@ -191,7 +195,7 @@ export class DataCore {
 
 export function sessionData(session: DataCore): ServerData {
   return {
-    engineFor: () => session.engine(),
+    engineFor: (page) => session.engine(page),
     forget: () => {},
     stop: () => session.stop(),
   };

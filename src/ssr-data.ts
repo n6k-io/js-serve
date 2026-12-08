@@ -1,5 +1,7 @@
 import { serverN6k } from "@n6k.io/db";
 import type { Connect, MetadataFns } from "@n6k.io/ui/duckdb";
+import type { Logger } from "./log";
+import { timed } from "./page-query";
 import { EXTENSION_DIR } from "./paths";
 import type { RootProps } from "./vite-plugin";
 
@@ -146,7 +148,7 @@ export const UNAUTHORIZED = "unauthorized";
 
 // A page whose source was refused for want of a login is opened again on its
 // next request, with whatever login has been stored since.
-export function serverData(logins?: TokenSource): ServerData {
+export function serverData(logins?: TokenSource, log?: Logger): ServerData {
   let native: Promise<Native | string> | undefined;
   // One database per page, kept until the page's sources change or it is removed.
   const pages = new Map<string, { key: string; opened: Promise<Opened> }>();
@@ -164,7 +166,11 @@ export function serverData(logins?: TokenSource): ServerData {
       return message;
     }));
 
-  async function open(n: Native, specs: Record<string, Spec>): Promise<Opened> {
+  async function open(
+    page: string,
+    n: Native,
+    specs: Record<string, Spec>,
+  ): Promise<Opened> {
     const created = await within(n.create({}), "duckdb");
     const failures: Record<string, string> = {};
     const applied = new Map<string, string>();
@@ -195,7 +201,7 @@ export function serverData(logins?: TokenSource): ServerData {
     // After the attaches: a first ATTACH needs the local filesystem.
     for (const statement of LOCKDOWN) await created.conn.run(statement);
     const { connect, metadataFns } = serverN6k(
-      n.toWasmShape(created.conn),
+      timed(created.conn, n.toWasmShape(created.conn), page, log),
       Object.keys(specs),
     );
     return {
@@ -228,7 +234,7 @@ export function serverData(logins?: TokenSource): ServerData {
     const key = JSON.stringify(specs);
     const previous = pages.get(page);
     if (previous?.key === key) return previous.opened;
-    const opened = open(n, specs);
+    const opened = open(page, n, specs);
     pages.set(page, { key, opened });
     if (previous) disposeLater(previous.opened);
     return opened;

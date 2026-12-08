@@ -26,6 +26,7 @@ import {
   serveStatus,
 } from "./sign-in-route";
 import { serveSite } from "./site-route";
+import { checkRender } from "./ssr";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
@@ -87,6 +88,7 @@ export type Server = {
   url: string;
   port: number;
   vite: ViteDevServer;
+  check: (page: ServedPage) => Promise<string[]>;
   forget: (key: string) => void;
   stop: () => Promise<void>;
 };
@@ -101,6 +103,34 @@ export function send(
   res.end(body);
 }
 
+// Vite's own modules and static files; logging them would bury page and query requests.
+const isAsset = (pathname: string) =>
+  pathname.startsWith("/@") ||
+  pathname.startsWith("/node_modules/") ||
+  /\.[a-z0-9]+$/i.test(pathname);
+
+let nextRequest = 0;
+
+// Logged when it arrives as well as when it ends, so a request that never ends still shows.
+function logRequest(
+  log: Logger,
+  req: IncomingMessage,
+  res: ServerResponse,
+  pathname: string,
+): void {
+  const id = ++nextRequest;
+  const start = performance.now();
+  const ms = () => Math.round(performance.now() - start);
+  log.info({ request: id, method: req.method, path: pathname }, "request");
+  res.on("finish", () =>
+    log.info({ request: id, status: res.statusCode, ms: ms() }, "response"),
+  );
+  res.on("close", () => {
+    if (!res.writableFinished)
+      log.warn({ request: id, ms: ms() }, "request closed before a response");
+  });
+}
+
 function routes(site: Site, options: ServeOptions, data: ServerData): Plugin {
   const handle = async (
     vite: ViteDevServer,
@@ -111,6 +141,8 @@ function routes(site: Site, options: ServeOptions, data: ServerData): Plugin {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "n6k"}`);
     if (options.control && (await options.control(req, res, url))) return;
     const { pathname } = url;
+    if (options.log && !isAsset(pathname))
+      logRequest(options.log, req, res, pathname);
     const check = () => crossSite(req, options.viewKey);
     if (pathname.startsWith(LOGIN_PREFIX))
       return serveLogin(options, res, url, check);
@@ -156,7 +188,7 @@ export async function startServer(
   site: Site,
   options: ServeOptions,
 ): Promise<Server> {
-  const data = options.data ?? serverData(options.logins);
+  const data = options.data ?? serverData(options.logins, options.log);
   const vite = await createServer({
     root: SERVE_ROOT,
     cacheDir: process.env.N6K_VITE_CACHE_DIR,
@@ -197,6 +229,7 @@ export async function startServer(
     url,
     port,
     vite,
+    check: (page) => checkRender(vite, page, data),
     forget: (key) => data.forget(key),
     stop: async () => {
       data.stop();

@@ -103,7 +103,7 @@ async function logIn(link: string): Promise<string> {
 
 // The real HOME: macOS finds the login keychain, which holds the saved sign-in, through it.
 const home = os.homedir();
-const PAGE = "n6k-sign-in-check";
+let PAGE = "";
 const cacheDir = mkdtempSync(path.join(os.tmpdir(), "n6k-vite-cache-"));
 const profile = mkdtempSync(path.join(os.tmpdir(), "n6k-chrome-"));
 // A page server already running (Claude Desktop's) is used, and left running.
@@ -123,7 +123,6 @@ try {
   const set = await mcp.request("tools/call", {
     name: "set_page",
     arguments: {
-      page: PAGE,
       mdx: `# Sign-in check\n\n<Table query={\`${QUERY}\`}/>\n`,
       attach: { warehouse: DATA },
     },
@@ -134,6 +133,9 @@ try {
   const resource = read.result?.contents?.[0];
   if (!set.result || !resource)
     throw new Error("set_page or resources/read failed");
+  PAGE = String(
+    (set.result.structuredContent as { page?: unknown } | undefined)?.page,
+  );
   const csp = (resource._meta as { ui?: { csp?: unknown } } | undefined)?.ui
     ?.csp;
   const [hostJs, sandboxJs] = await Promise.all([

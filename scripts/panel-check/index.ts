@@ -95,7 +95,6 @@ try {
   const set = await mcp.request("tools/call", {
     name: "set_page",
     arguments: {
-      page: "check",
       mdx: `# ${MARKER}\n\n::Slider[n]{label="N" min=1 max=10 default=5}\n\nValue {n}\n`,
     },
   });

@@ -131,3 +131,9 @@ export function spawnMcp(
 
   return { proc, lines, request, call, init };
 }
+
+// set_page's reply: `id: <id>`, then the page's URL when the host has no panel.
+export function setReply(text: string): { id: string; url: string } {
+  const [first = "", second = ""] = text.split("\n");
+  return { id: first.replace(/^id: /, ""), url: second };
+}

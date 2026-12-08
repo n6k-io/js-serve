@@ -185,7 +185,7 @@ test.skipIf(!N6KD)(
     const mcp = started(dir);
     await mcp.init();
     const added = await ok(mcp, "add_server", { name: "shop", url: ws });
-    expect(added).toContain("; also serves 1 MCP tool: shop_whoami.");
+    expect(added).toContain("Added shop");
 
     expect(await names(mcp, "tools/list")).toContain("shop_whoami");
     expect(await ok(mcp, "shop_whoami")).toBe('{"auth":"api_key"}');

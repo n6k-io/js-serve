@@ -1,7 +1,13 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import type { Subprocess } from "bun";
 import { rmSync } from "node:fs";
-import { spawnMcp, stopPageServer, tempHome, type Mcp } from "../mcp-harness";
+import {
+  setReply,
+  spawnMcp,
+  stopPageServer,
+  tempHome,
+  type Mcp,
+} from "../mcp-harness";
 import { QUERY_PREFIX, httpConnection } from "../query-wire";
 
 const MCP_APPS = {
@@ -83,8 +89,9 @@ for (const [args, capabilities, on] of [
       expect(uris).toEqual([]);
       expect(setPage?._meta).toBeUndefined();
       expect(setPage?.description).not.toContain("side panel");
-      const set = await mcp.call("set_page", { page: "p", mdx: "# p\n" });
-      expect(set.text).toMatch(/^http:\/\/.*\/p\/$/);
+      const set = await mcp.call("set_page", { mdx: "# p\n" });
+      const { id, url } = setReply(set.text);
+      expect(url).toMatch(new RegExp(`^http://.*/${id}/$`));
     }
     expect(listChanged(mcp)).toBe(false);
   }, 60_000);
@@ -93,20 +100,23 @@ for (const [args, capabilities, on] of [
 test("set_page returns the URL as text only without a panel", async () => {
   const plain = started();
   await plain.init();
-  const plainSet = await plain.call("set_page", { page: "p", mdx: "# p\n" });
-  expect(plainSet.text).toMatch(/^http:\/\/.*\/p\/$/);
+  const plainSet = await plain.call("set_page", { mdx: "# p\n" });
+  const plainPage = setReply(plainSet.text);
+  expect(plainPage.url).toMatch(new RegExp(`^http://.*/${plainPage.id}/$`));
 
   const mcp = started();
   await mcp.init(MCP_APPS);
   const reply = await mcp.request("tools/call", {
     name: "set_page",
-    arguments: { page: "p", mdx: "# p\n" },
+    arguments: { mdx: "# p\n" },
   });
-  expect(reply.result?.content?.[0]?.text).toBe("set p");
+  const text = reply.result?.content?.[0]?.text ?? "";
+  expect(text).toMatch(/^id: [0-9a-z]{12}$/);
+  const id = setReply(text).id;
   expect(reply.result?.structuredContent).toMatchObject({
-    page: "p",
+    page: id,
     status: "shown in the side panel",
-    url: expect.stringMatching(/^http:\/\/.*\/p\/$/),
+    url: expect.stringMatching(new RegExp(`^http://.*/${id}/$`)),
   });
   expect(reply.result?._meta).toEqual({
     ui: { resourceUri: "ui://n6k-serve/page" },
@@ -127,9 +137,10 @@ test("panel HTML is self-contained and the same from every mcp process", async (
 
   const unknown = await mcp.call("show_page", { page: "nope" });
   expect(unknown.isError).toBe(true);
-  await mcp.call("set_page", { page: "p", mdx: "# hello panel\n" });
-  const shown = await structured(mcp, "show_page", { page: "p" });
-  expect(shown?.page).toBe("p");
+  const reply = await mcp.call("set_page", { mdx: "# hello panel\n" });
+  const { id } = setReply(reply.text);
+  const shown = await structured(mcp, "show_page", { page: id });
+  expect(shown?.page).toBe(id);
   const [preamble, entry] = shown?.modules as string[];
   const { port } = new URL(entry!);
   expect(html?._meta).toEqual({
@@ -200,21 +211,17 @@ test.skipIf(!N6KD)(
       name: "gw",
       url: `ws://127.0.0.1:${PORT}/ws`,
     });
-    expect(added.text).toContain("connected gw");
+    expect(added.text).toContain("Added gw");
     const aliased = await mcp.call("attach", {
       server: "gw",
       catalog: "memory",
       alias: "db",
     });
     expect(aliased.text).toContain("db.main.big: id BIGINT, pad VARCHAR");
-    const attached = await mcp.call("set_page", {
-      page: "big",
-      mdx: "# Big\n",
-    });
+    const attached = await mcp.call("set_page", { mdx: "# Big\n" });
     expect(attached.isError).toBe(false);
-    const listed = await mcp.call("list_pages");
-    const [{ url: page }] = JSON.parse(listed.text) as { url: string }[];
-    const url = new URL(`${QUERY_PREFIX}big`, page).href;
+    const big = setReply(attached.text);
+    const url = new URL(`${QUERY_PREFIX}${big.id}`, big.url).href;
 
     const cors = await fetch(url, {
       method: "POST",
@@ -232,7 +239,7 @@ test.skipIf(!N6KD)(
     expect(rows[99_999]?.id).toBe(99_999n);
 
     expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
-    const missing = await fetch(new URL(`${QUERY_PREFIX}nope`, page), {
+    const missing = await fetch(new URL(`${QUERY_PREFIX}nope`, big.url), {
       method: "POST",
       body: "SELECT 1",
     });

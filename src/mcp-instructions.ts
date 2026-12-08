@@ -1,7 +1,7 @@
 export const INSTRUCTIONS = `n6k-serve renders MDX pages with live data.
 
 Pages
-- set_page(page, mdx) adds or replaces a page; its description says how the user sees it. Pages persist across restarts.
+- set_page(mdx) adds a page and returns its id; set_page(mdx, page=id) replaces it. Its description says how the user sees it. Pages persist across restarts.
 - Every @n6k.io/ui component and control is in scope without imports. Find them with search_components and read props with describe_component.
 
 Data

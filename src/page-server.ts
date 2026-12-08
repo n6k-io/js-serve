@@ -103,8 +103,10 @@ export async function runPageServer(
   ) => {
     try {
       const { mdx }: SetBody = JSON.parse(await readBody(req));
-      await checkPage(server, await site.set(key, mdx));
-      send(res, 200, JSON.stringify({ url: urlOf(key) }), json);
+      const page = await site.set(key, mdx);
+      await checkPage(server, page);
+      const issues = await server.check(page);
+      send(res, 200, JSON.stringify({ url: urlOf(key), issues }), json);
     } catch (err) {
       log.error({ err }, "control route failed");
       send(res, 400, messageOf(err));
@@ -150,7 +152,13 @@ export async function runPageServer(
   const dataRoute = dataRoutes(session, reloadAll, log);
 
   const pages = () =>
-    JSON.stringify(site.list().map((page) => ({ page, url: urlOf(page) })));
+    JSON.stringify(
+      site.list().map((page) => ({
+        page,
+        title: site.page(page)?.title ?? page,
+        url: urlOf(page),
+      })),
+    );
 
   const control = async (
     req: IncomingMessage,

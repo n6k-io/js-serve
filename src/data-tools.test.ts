@@ -7,6 +7,7 @@ import {
   stopPageServer,
   tempHome,
   type Mcp,
+  setReply,
 } from "./mcp-harness";
 import { QUERY_PREFIX, httpConnection } from "./query-wire";
 
@@ -81,7 +82,8 @@ test.skipIf(!N6KD)(
 
     const added = await mcp.call("add_server", { name: "gw", url: URL_WS });
     expect(added.isError).toBe(false);
-    expect(added.text).toContain(configFile(dir));
+    expect(added.text).toContain("Added gw; it is saved");
+    expect(await Bun.file(configFile(dir)).text()).toContain(URL_WS);
     const again = await mcp.call("add_server", { name: "gw2", url: URL_WS });
     expect(again.text).toContain('already added as server "gw"');
 
@@ -103,9 +105,11 @@ test.skipIf(!N6KD)(
     );
     expect(await Bun.file(configFile(dir)).text()).toContain("catalog: memory");
 
-    const page = await mcp.call("set_page", { page: "p", mdx: "# p\n" });
+    const reply = await mcp.call("set_page", { mdx: "# p\n" });
+
+    const page = setReply(reply.text);
     const rows = await httpConnection(
-      new URL(`${QUERY_PREFIX}p`, page.text).href,
+      new URL(`${QUERY_PREFIX}${page.id}`, page.url).href,
     ).query("SELECT count(*) AS n FROM memory.main.t");
     expect(rows.toArray()[0]?.toJSON()).toEqual({ n: 3n });
 
@@ -162,7 +166,7 @@ test.skipIf(!N6KD)(
 
     const refused = await mcp.call("add_server", { name: "locked", url: ws });
     expect(refused.isError).toBe(true);
-    expect(refused.text).toContain(`no login for 127.0.0.1:${port}`);
+    expect(refused.text).toContain(`127.0.0.1:${port} needs a sign-in`);
     expect(refused.text).toContain(`n6kd auth login 127.0.0.1:${port}`);
 
     const login = Bun.spawn(
