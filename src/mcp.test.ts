@@ -1,79 +1,20 @@
 import path from "node:path";
-import os from "node:os";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
+import {
+  GRACE_MS,
+  configFile,
+  lockFile,
+  pageServerPid,
+  pagesDir,
+  serverStatus,
+  setReply,
+  spawnMcp,
+  stopPageServer,
+  tempHome,
+  type Mcp,
+} from "./mcp-harness";
 import { entryUrl } from "./vite-plugin";
-
-const CLI = path.join(import.meta.dir, "cli.ts");
-
-type Reply = {
-  id: number;
-  result?: {
-    content?: { text: string }[];
-    isError?: boolean;
-    tools?: { name: string }[];
-    instructions?: string;
-  };
-};
-
-function spawnMcp(args: string[] = []) {
-  const proc = Bun.spawn(["bun", CLI, "mcp", "--port", "0", ...args], {
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const lines: string[] = [];
-  const waiting = new Map<number, (reply: Reply) => void>();
-  let nextId = 1;
-
-  void (async () => {
-    const decoder = new TextDecoder();
-    let buf = "";
-    for await (const chunk of proc.stdout) {
-      buf += decoder.decode(chunk);
-      let nl: number;
-      while ((nl = buf.indexOf("\n")) !== -1) {
-        const line = buf.slice(0, nl);
-        buf = buf.slice(nl + 1);
-        lines.push(line);
-        const msg = JSON.parse(line) as Reply;
-        waiting.get(msg.id)?.(msg);
-      }
-    }
-  })();
-
-  const send = (msg: object) => {
-    void proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
-    void proc.stdin.flush();
-  };
-
-  const request = (method: string, params: object): Promise<Reply> => {
-    const id = nextId++;
-    const reply = new Promise<Reply>((resolve) => waiting.set(id, resolve));
-    send({ id, method, params });
-    return reply;
-  };
-
-  const call = async (name: string, args: object = {}) => {
-    const reply = await request("tools/call", { name, arguments: args });
-    return {
-      text: reply.result?.content?.[0]?.text ?? "",
-      isError: reply.result?.isError === true,
-    };
-  };
-
-  const init = async () => {
-    const reply = await request("initialize", {
-      protocolVersion: "2025-06-18",
-      capabilities: {},
-      clientInfo: { name: "test", version: "0" },
-    });
-    send({ method: "notifications/initialized" });
-    return reply;
-  };
-
-  return { proc, lines, request, call, init };
-}
 
 let cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -81,10 +22,19 @@ afterEach(() => {
   cleanup = [];
 });
 
-function tempDir(): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "n6k-serve-test-"));
-  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+function home(): string {
+  const dir = tempHome();
+  cleanup.push(() => {
+    stopPageServer(dir);
+    rmSync(dir, { recursive: true, force: true });
+  });
   return dir;
+}
+
+function started(dir: string): Mcp {
+  const mcp = spawnMcp(dir);
+  cleanup.push(() => mcp.proc.kill());
+  return mcp;
 }
 
 async function status(url: string | URL): Promise<number> {
@@ -110,9 +60,20 @@ async function compiled(pageUrl: string): Promise<string> {
   return body(new URL(mdx!, pageUrl));
 }
 
-test("mcp serves inline and path pages", async () => {
-  const mcp = spawnMcp();
-  cleanup.push(() => mcp.proc.kill());
+async function exited(pid: number, ms: number): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(50)) {
+    try {
+      process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
+test("mcp adds, stores and removes pages", async () => {
+  const dir = home();
+  const mcp = started(dir);
   await mcp.init();
   const failed = async (name: string, args: object) => {
     const reply = await mcp.call(name, args);
@@ -121,99 +82,144 @@ test("mcp serves inline and path pages", async () => {
 
   const tools = await mcp.request("tools/list", {});
   expect(tools.result?.tools?.map((t) => t.name).toSorted()).toEqual([
+    "add_server",
+    "attach",
     "describe_component",
+    "execute",
+    "list_catalogs",
     "list_pages",
-    "remove_data",
+    "list_servers",
+    "query",
     "remove_page",
+    "remove_server",
+    "restart_server",
     "search_components",
-    "set_data",
     "set_page",
+    "sign_in",
   ]);
 
-  const set = await mcp.call("set_page", { page: "p", mdx: "# one" });
+  const set = await mcp.call("set_page", { mdx: "# one" });
   expect(set.isError).toBe(false);
-  const url = set.text;
-  expect(url).toMatch(/^http:\/\/.*\/p\/$/);
+  const { id: p, url } = setReply(set.text);
+  expect(p).toMatch(/^[0-9a-z]{12}$/);
+  expect(url).toMatch(new RegExp(`^http://.*/${p}/$`));
   expect(await status(url)).toBe(200);
+  const entryCode = await entry(url);
+  const deps = [
+    ...entryCode.matchAll(/"(\/node_modules\/\.vite\/deps\/[^"]+)"/g),
+  ].map((m) => m[1]!);
+  expect(deps.length).toBeGreaterThan(0);
+  for (const dep of deps) expect(await status(new URL(dep, url))).toBe(200);
   expect(await compiled(url)).toContain("one");
+  const stored = path.join(pagesDir(dir), `${p}.mdx`);
+  expect(readFileSync(stored, "utf8")).toBe("# one");
 
-  await mcp.call("set_page", { page: "p", mdx: "# two" });
-  expect(await compiled(url)).toContain("two");
-
-  const broken = await mcp.call("set_page", { page: "bad", mdx: "<Nope" });
-  expect(broken.isError).toBe(true);
-  expect(broken.text).not.toBe("");
-
-  expect(
-    await failed("set_page", { page: "x", mdx: "# x", path: "/x.mdx" }),
-  ).toBe(true);
-  expect(await failed("set_page", { page: "x", path: "rel.mdx" })).toBe(true);
-  expect(await failed("set_page", { page: "a/b", mdx: "# x" })).toBe(true);
-
-  const file = path.join(tempDir(), "f.mdx");
-  writeFileSync(file, "# from file");
-  expect(await mcp.call("set_page", { page: "f", path: file })).toEqual({
-    text: url.replace(/p\/$/, "f/"),
-    isError: false,
+  const replaced = await mcp.call("set_page", {
+    page: p,
+    mdx: "---\ntitle: Weekly two\n---\n# two",
   });
+  expect(setReply(replaced.text)).toEqual({ id: p, url });
+  expect(await compiled(url)).toContain("two");
+  const html = await body(url);
+  expect(html).toContain("<title>Weekly two</title>");
+  expect(html).toMatch(/aria-current="page"[^>]*>Weekly two</);
+  const unknownPage = await mcp.call("set_page", { page: "nope", mdx: "# x" });
+  expect(unknownPage.isError).toBe(true);
+  expect(unknownPage.text).toContain("no page nope");
+
+  const misformatted = await mcp.call("set_page", {
+    mdx: '<MetricBase label="x" value={0.5} valueFormat="percent" />',
+  });
+  expect(misformatted.isError).toBe(false);
+  expect(misformatted.text).toContain("Render issues:");
+  expect(misformatted.text).toContain("invalid format: percent");
+  await mcp.call("remove_page", { page: setReply(misformatted.text).id });
+
+  const broken = await mcp.call("set_page", { mdx: "<Nope" });
+  expect(broken.isError).toBe(true);
+  const bad = setReply(broken.text).id;
+  expect(bad).toMatch(/^[0-9a-z]{12}$/);
+  expect(await failed("set_page", { path: "/x.mdx" })).toBe(true);
+
+  await Bun.write(
+    configFile(dir),
+    "servers:\n  one:\n    url: ws://127.0.0.1:1/ws\naliases:\n  db:\n    server: one\n    catalog: memory\n",
+  );
+  const attached = await mcp.call("set_page", { mdx: "# d\n" });
+  expect(attached.isError).toBe(false);
+  const { id: d, url: dUrl } = setReply(attached.text);
+  const dEntry = await entry(dUrl);
+  expect(dEntry).toContain('aliases: ["db"]');
+  expect(dEntry).not.toContain("ws://127.0.0.1");
+  expect(
+    await failed("set_page", {
+      mdx: "---\nattach:\n  db: ws://x/ws\n---\n# e\n",
+    }),
+  ).toBe(true);
 
   const listed = await mcp.call("list_pages");
-  const pages = JSON.parse(listed.text) as { page: string }[];
-  expect(pages.map((p) => p.page).toSorted()).toEqual(["bad", "f", "p"]);
+  const pages = JSON.parse(listed.text) as {
+    page: string;
+    title: string;
+    url: string;
+  }[];
+  expect(pages.map((x) => x.page).toSorted()).toEqual([bad, d, p].toSorted());
+  expect(pages.find((x) => x.page === p)).toEqual({
+    page: p,
+    title: "Weekly two",
+    url,
+  });
 
-  expect(await entry(url)).not.toContain("tok-secret");
-  expect(
-    await failed("set_data", { alias: "1x", url: "ws://x", token: "t" }),
-  ).toBe(true);
-  expect(
-    await failed("set_data", { alias: "db", url: "http://x", token: "t" }),
-  ).toBe(true);
-  expect(
-    await failed("set_data", {
-      alias: "db",
-      url: "ws://127.0.0.1:1/ws",
-      token: "tok-secret",
-    }),
-  ).toBe(false);
-  expect(await entry(url)).toContain("tok-secret");
-  expect(await entry(url)).toContain("ws://127.0.0.1:1/ws");
-  expect(
-    await failed("set_data", {
-      alias: "foo",
-      url: "n6k://127.0.0.1:2",
-      token: "",
-      catalog: "bar",
-    }),
-  ).toBe(false);
-  expect(await entry(url)).toContain('"foo":"ws://127.0.0.1:2/ws"');
-  expect(await entry(url)).toContain('"foo":"bar"');
-  expect(
-    await failed("set_data", {
-      alias: "foo",
-      url: "n6k://x",
-      token: "",
-      catalog: "1x",
-    }),
-  ).toBe(true);
-  expect(await failed("remove_data", { alias: "foo" })).toBe(false);
-  expect(await failed("remove_data", { alias: "db" })).toBe(false);
-  expect(await entry(url)).not.toContain("tok-secret");
-  expect(await entry(url)).not.toContain("ws://127.0.0.1:1/ws");
-  expect(await failed("remove_data", { alias: "db" })).toBe(true);
-
-  expect(await failed("remove_page", { page: "p" })).toBe(false);
+  expect(await failed("remove_page", { page: p })).toBe(false);
   expect(await status(url)).toBe(404);
-  expect(await failed("remove_page", { page: "p" })).toBe(true);
+  expect(existsSync(stored)).toBe(false);
+  expect(await failed("remove_page", { page: p })).toBe(true);
 
   for (const line of mcp.lines) expect(() => JSON.parse(line)).not.toThrow();
-
   mcp.proc.stdin.end();
   expect(await mcp.proc.exited).toBe(0);
-}, 60_000);
+}, 90_000);
+
+test("every mcp process shares one page server; pages outlive it", async () => {
+  const dir = home();
+  const [a, b] = [started(dir), started(dir)];
+  await Promise.all([a.init(), b.init()]);
+  const pid = pageServerPid(dir);
+  expect(pid).toBeDefined();
+  expect(await serverStatus(dir)).toMatch(/^clients +2$/m);
+
+  const set = await a.call("set_page", { mdx: "# shared" });
+  const shared = setReply(set.text);
+  const fromB = await b.call("list_pages");
+  expect(JSON.parse(fromB.text)).toEqual([
+    { page: shared.id, title: shared.id, url: shared.url },
+  ]);
+
+  const lock = JSON.parse(readFileSync(lockFile(dir), "utf8")) as {
+    url: string;
+  };
+  const control = new URL("/_n6k/control/pages", lock.url);
+  expect(await status(control)).toBe(403);
+
+  a.proc.kill();
+  await a.proc.exited;
+  expect(await exited(pid!, GRACE_MS * 3)).toBe(false);
+  b.proc.kill();
+  await b.proc.exited;
+  expect(await exited(pid!, GRACE_MS * 10 + 5000)).toBe(true);
+  expect(existsSync(lockFile(dir))).toBe(false);
+
+  const again = started(dir);
+  await again.init();
+  expect(pageServerPid(dir)).not.toBe(pid);
+  const after = await again.call("list_pages");
+  const relisted = JSON.parse(after.text) as { page: string; url: string }[];
+  expect(relisted.map((x) => x.page)).toEqual([shared.id]);
+  expect(await compiled(relisted[0]!.url)).toContain("shared");
+}, 120_000);
 
 test("mcp documents components and renders controls", async () => {
-  const mcp = spawnMcp();
-  cleanup.push(() => mcp.proc.kill());
+  const mcp = started(home());
   const init = await mcp.init();
   expect(init.result?.instructions).toContain("::Slider");
 
@@ -239,14 +245,12 @@ test("mcp documents components and renders controls", async () => {
   expect(unknown.text).toContain("BarChart");
 
   const leaf = await mcp.call("set_page", {
-    page: "leaf",
     mdx: '::Slider[n]{label="N" min=1 max=10 default=5}\n\nValue {n}\n',
   });
   expect(leaf.isError).toBe(false);
-  expect(await compiled(leaf.text)).toContain("Controls");
+  expect(await compiled(setReply(leaf.text).url)).toContain("Controls");
 
   const container = await mcp.call("set_page", {
-    page: "container",
     mdx: [
       ':::Select[month]{default="a"}',
       "<SelectTrigger><SelectValue /></SelectTrigger>",
@@ -256,40 +260,14 @@ test("mcp documents components and renders controls", async () => {
     ].join("\n"),
   });
   expect(container.isError).toBe(false);
-}, 60_000);
+}, 90_000);
 
-test("mcp page lifecycle: re-added keys, fs access, nested errors", async () => {
-  const mcp = spawnMcp();
-  cleanup.push(() => mcp.proc.kill());
-  await mcp.init();
-  const failed = async (page: string, file: string) => {
-    const reply = await mcp.call("set_page", { page, path: file });
-    return reply.isError;
-  };
-  const dir = realpathSync(tempDir());
-  const a = path.join(dir, "a.mdx");
-  const b = path.join(dir, "b.mdx");
-  writeFileSync(a, "# from a");
-  writeFileSync(b, "# from b");
+test("the page server does not serve other files under HOME", async () => {
+  const dir = home();
   writeFileSync(path.join(dir, "secret.txt"), "do not serve");
-
-  const { text: url } = await mcp.call("set_page", { page: "p", path: a });
-  expect(await compiled(url)).toContain("from a");
-  expect(await mcp.call("remove_page", { page: "p" })).toEqual({
-    text: "removed p",
-    isError: false,
-  });
-  await mcp.call("set_page", { page: "p", path: b });
-  expect(await compiled(url)).toContain("from b");
-
+  const mcp = started(dir);
+  await mcp.init();
+  const reply = await mcp.call("set_page", { mdx: "# p" });
+  const { url } = setReply(reply.text);
   expect(await status(new URL(`/@fs${dir}/secret.txt`, url))).not.toBe(200);
-
-  const broken = path.join(dir, "Broken.tsx");
-  writeFileSync(broken, "export default function Broken() { return <div>; }");
-  const nested = path.join(dir, "nested.mdx");
-  writeFileSync(nested, `import Broken from "./Broken.tsx";\n\n<Broken />\n`);
-  expect(await failed("n", nested)).toBe(true);
-
-  writeFileSync(broken, 'import x from "./missing.tsx";\nexport default x;');
-  expect(await failed("m", nested)).toBe(true);
 }, 60_000);

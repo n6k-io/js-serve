@@ -23,24 +23,38 @@ n6k-serve page page.mdx --port 3000                    # default 3000
 A token in `--data` is removed from the URL and sent as the connection token.
 Frontmatter `attach:` URLs may not carry one.
 
-```sh
-n6k-serve page page.mdx --data nyc=n6k://localhost:8080 --oidc-login
-```
+Queries run in n6k-serve, on one DuckDB per page; the browser gets results, never
+a data source's token. That DuckDB can read no local or HTTP/S3 files, load no
+extensions and change no settings. Pages of another site cannot read
+n6k-serve's data routes.
 
-`--oidc-login` signs in to every source without a token, using the server's
-`/.well-known/oauth-protected-resource` and the OAuth device flow (as
-`n6kd auth login`). The refresh token stays in n6k-serve; the page fetches a
-fresh access token on each connect. A source whose server does not offer
-sign-in is an error. The sign-in is saved in the OS credential store and reused
-on the next start.
+### Sign-in
 
-With `--oidc-login`, n6k-serve prints a URL with a per-launch `?secret=`. Open
-that URL: it sets a cookie, and the page and the token route refuse requests
-without it. After a restart, open the newly printed URL.
+A source without a token whose server publishes
+`/.well-known/oauth-protected-resource` needs a sign-in. Until every such
+source is signed in to, the page is replaced by a sign-in page with one button
+per server (OAuth authorization code with PKCE); after the login the browser
+returns to the page. In the MCP panel the host is asked to open the login, and
+the page loads once it completes. Sources whose server publishes no metadata
+connect without a token.
+
+The issuer redirects to `/_n6k/callback` on the server the page is served
+from (`page` on its own port, `pages` on 54761). Register
+`http://127.0.0.1/_n6k/callback` without a port on the client the server
+names, if the issuer accepts any loopback port (RFC 8252 §7.3; Keycloak and
+Entra ID do); otherwise register `http://127.0.0.1:<port>/_n6k/callback` for
+each port used. The refresh token is stored as the persistent
+DuckDB secret `n6kd auth login` writes (`n6k_refresh`, named
+`n6kd_login_<host_port>`, in `~/.duckdb/stored_secrets`), so a login made with
+either is used by both, and n6k_client refreshes the token itself. A login
+stored while n6k-serve runs is picked up on the next connect that needs it.
+
+**Sign out** in the page menu drops every saved sign-in; `n6k-serve logout <url>`
+or `n6kd auth logout` drops one. Pages that need one show the sign-in page again.
 
 ```sh
 n6k-serve logout                      # list saved sign-ins
-n6k-serve logout n6k://localhost:8080 # sign out of the sign-in that server uses
+n6k-serve logout n6k://localhost:8080 # sign out of that server
 n6k-serve logout --all                # sign out of all
 ```
 
@@ -67,8 +81,8 @@ reloads when the file is saved.
 
 ## Layout
 
-Pages render inside a layout component, set with `--layout` or `layout:` in
-a `pages.yml`. See [docs/layout.md](docs/layout.md).
+Pages render inside a layout component, set with `--layout`. See
+[docs/layout.md](docs/layout.md).
 
 ## MCP
 
@@ -77,7 +91,15 @@ claude mcp add n6k-serve -- bunx @n6k.io/serve mcp
 claude mcp add n6k-serve -- bunx @n6k.io/serve mcp --port 4000
 ```
 
-`mcp` serves pages at `/<page>/` and is driven over stdio by one MCP client.
-It takes only `--port`, `--host` and `--origin`. Data
-sources and pages are set with MCP tools (see `tools/list`); frontmatter
-`attach:` is ignored. The process exits when stdin closes.
+Every `mcp` process, from any host or chat, uses one shared page server. The
+first one starts it and records its port in `${XDG_STATE_HOME:-~/.local/state}/n6k/mcp/server.lock`; the
+others find it there. It shuts down 30 s after the last `mcp` process exits.
+`set_page` gives each new page a random id (`page: <id>` replaces that page).
+Pages are stored in `${XDG_DATA_HOME:-~/.local/share}/n6k/mcp/pages/<id>.mdx` and persist across restarts;
+every page reads the aliases attached with `attach`. Pages are served at `/<id>/` with CORS `*`.
+In hosts that support MCP Apps, `set_page` and `show_page` show the page in
+the side panel. `--no-app` leaves out the panel (no `ui://` resource, no
+`show_page`; `set_page` returns the URL); `--app` keeps it whatever the host
+reports. Without either, the host's `initialize` capabilities decide. `--port` (default `54761`; `0` for random), `--host` and `--no-ssr` apply
+only when the process starts the page server. An `mcp` process exits when
+stdin closes.

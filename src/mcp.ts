@@ -1,95 +1,30 @@
-import os from "node:os";
-import path from "node:path";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { customAlphabet } from "nanoid";
 import { z } from "zod";
 import { describeComponent, searchComponents } from "./component-docs";
-import { ALIAS, DataArgError, toWsUrl, type DataSource } from "./data-args";
+import { PANEL_META, hasPanel, registerPanel, shown } from "./mcp-app/register";
 import { INSTRUCTIONS } from "./mcp-instructions";
-import { PagesError, name } from "./pages";
-import { DEFAULT_LAYOUT } from "./paths";
-import { FAVICON, sourceUrl } from "./files-route";
-import { checkPage, type ServedPage, type Server, type Site } from "./server";
+import type { Logger } from "./log";
+import { registerData } from "./mcp-data";
+import { logTraffic } from "./mcp-log";
+import { PagesError } from "./pages";
+import type { PageServerClient } from "./page-server-client";
+import { messageOf } from "./errors";
 
-function listing(pages: string[]): string {
-  const items = pages.map(
-    (page) => `<li><a href="/${page}/">${Bun.escapeHTML(page)}</a></li>`,
-  );
-  return `<!doctype html>
-<html lang="en">
-  <head><meta charset="utf-8" /><title>n6k-serve</title>${FAVICON}</head>
-  <body><ul>${items.join("")}</ul></body>
-</html>`;
-}
+const newPageId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 
-export class McpSite implements Site {
-  private readonly entries = new Map<string, ServedPage>();
-  private readonly data = new Map<string, DataSource>();
+const SET_PAGE_BASE =
+  "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Give the page a title with `title:` in the frontmatter. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
+const SET_PAGE_CHECK =
+  "It is then rendered with 1s of data; the reply lists any render errors (`Component: message`), which break that part of the page: fix them and set_page again.";
+const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. ${SET_PAGE_CHECK} The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.`;
+const SET_PAGE_URL = `${SET_PAGE_BASE} Returns the build error, if any, or the page's URL. ${SET_PAGE_CHECK}`;
 
-  constructor(private readonly onChange: (key: string) => void) {}
-
-  resolve: Site["resolve"] = (pathname) => {
-    if (pathname === "/")
-      return { kind: "html", body: listing([...this.entries.keys()]) };
-    const [, page, ...rest] = pathname.split("/");
-    const entry = this.entries.get(page);
-    if (!entry) return;
-    if (rest.length === 0) return { kind: "redirect", to: `${pathname}/` };
-    return { kind: "page", page: entry, rest: `/${rest.join("/")}` };
-  };
-
-  page: Site["page"] = (key) => this.entries.get(key);
-
-  setData(alias: string, source: DataSource): void {
-    this.data.set(alias, source);
-    this.rebuildAll();
-  }
-
-  removeData(alias: string): void {
-    if (!this.data.delete(alias)) throw new PagesError(`no data ${alias}`);
-    this.rebuildAll();
-  }
-
-  private rebuildAll(): void {
-    for (const page of this.entries.keys()) this.onChange(page);
-  }
-
-  list(): { page: string; file: string }[] {
-    return [...this.entries].map(([page, { file }]) => ({ page, file }));
-  }
-
-  set(page: string, file: string): ServedPage {
-    const existing = this.entries.get(page);
-    if (existing?.file === file) return existing;
-    const served: ServedPage = {
-      title: path.basename(file),
-      key: page,
-      file,
-      layout: DEFAULT_LAYOUT,
-      layoutProps: { page, source: sourceUrl(page) },
-      rootProps: () => ({
-        data: Object.fromEntries(
-          [...this.data].map(([alias, { url }]) => [alias, url]),
-        ),
-        tokens: Object.fromEntries(
-          [...this.data].map(([alias, { token }]) => [alias, token]),
-        ),
-        catalogs: Object.fromEntries(
-          [...this.data].map(([alias, { catalog }]) => [alias, catalog]),
-        ),
-      }),
-    };
-    this.entries.set(page, served);
-    if (existing) this.onChange(page);
-    return served;
-  }
-
-  remove(page: string): void {
-    if (!this.entries.delete(page)) throw new PagesError(`no page ${page}`);
-    this.onChange(page);
-  }
-}
+const withIssues = (head: string, issues: string[]) =>
+  issues.length === 0
+    ? head
+    : [head, "Render issues:", ...issues.map((i) => `- ${i}`)].join("\n");
 
 function text(value: unknown) {
   return {
@@ -103,16 +38,18 @@ function text(value: unknown) {
 }
 
 export function startMcp(
-  site: McpSite,
-  server: Server,
+  pages: PageServerClient,
   version: string,
   onClose: () => void,
+  log: Logger,
+  app: boolean | undefined,
 ): void {
-  const inlineDir = mkdtempSync(path.join(os.tmpdir(), "n6k-serve-"));
-  const urlOf = (page: string) => new URL(`${page}/`, server.url).href;
   const mcp = new McpServer(
     { name: "n6k-serve", version },
-    { capabilities: { tools: {} }, instructions: INSTRUCTIONS },
+    {
+      capabilities: { tools: {}, resources: {}, prompts: {} },
+      instructions: INSTRUCTIONS,
+    },
   );
 
   mcp.registerTool(
@@ -136,107 +73,92 @@ export function startMcp(
 
   mcp.registerTool(
     "list_pages",
-    { description: "List served pages with their URLs." },
-    () => text(site.list().map((p) => ({ ...p, url: urlOf(p.page) }))),
+    { description: "List pages: id, title and URL." },
+    async () => text(await pages.listPages()),
   );
 
-  mcp.registerTool(
+  const panel = () => app ?? hasPanel(mcp);
+  const setPage = mcp.registerTool(
     "set_page",
     {
-      description:
-        "Serve a page from an absolute .mdx path or inline mdx content (exactly one), build it, and return its URL or the build error.",
+      description: SET_PAGE_PANEL,
       inputSchema: z.object({
-        page: z.string(),
-        path: z.string().optional(),
-        mdx: z.string().optional(),
+        mdx: z.string(),
+        page: z.string().optional(),
       }),
+      _meta: PANEL_META,
     },
-    async ({ page, path: file, mdx }) => {
-      name(page, "page");
-      if ((file === undefined) === (mdx === undefined))
-        throw new PagesError("pass exactly one of path or mdx");
-      let abs: string;
-      if (mdx === undefined) {
-        abs = file ?? "";
-        if (!path.isAbsolute(abs))
-          throw new PagesError(`${abs}: path must be absolute`);
-        if (!abs.endsWith(".mdx"))
-          throw new PagesError(`${abs}: not an .mdx file`);
-        if (!existsSync(abs)) throw new PagesError(`${abs}: no such file`);
-      } else {
-        abs = path.join(inlineDir, `${page}.mdx`);
-        await Bun.write(abs, mdx);
-      }
-      await checkPage(server, site.set(page, abs));
-      return text(urlOf(page));
-    },
-  );
-
-  mcp.registerTool(
-    "set_data",
-    {
-      description:
-        "Attach server catalog `catalog` (default: `alias`) from a n6k(s):// or ws(s):// URL as `alias`. Rebuilds and reloads every page.",
-      inputSchema: z.object({
-        alias: z.string(),
-        url: z.string(),
-        token: z.string(),
-        catalog: z.string().optional(),
-      }),
-    },
-    ({ alias, url, token, catalog = alias }) => {
-      if (!ALIAS.test(alias))
+    async ({ page, mdx }) => {
+      const listed = page === undefined ? [] : await pages.listPages();
+      if (page !== undefined && !listed.some((p) => p.page === page))
         throw new PagesError(
-          `alias ${JSON.stringify(alias)} must match ${ALIAS.source}`,
+          `no page ${page}; omit page to add a new one, or list_pages for the ids`,
         );
-      if (!ALIAS.test(catalog))
-        throw new PagesError(
-          `catalog ${JSON.stringify(catalog)} must match ${ALIAS.source}`,
-        );
-      let ws: string;
+      const id = page ?? newPageId();
+      let set: Awaited<ReturnType<typeof pages.setPage>>;
       try {
-        ws = toWsUrl(url, "set_data");
+        set = await pages.setPage(id, mdx);
       } catch (err) {
-        if (err instanceof DataArgError) throw new PagesError(err.message);
-        throw err;
+        // The page is stored even when its build fails; the id lets the fix replace it.
+        throw new PagesError(`id: ${id}\n${messageOf(err)}`, { cause: err });
       }
-      if (!URL.canParse(ws))
-        throw new PagesError(`${JSON.stringify(url)} is not a URL`);
-      site.setData(alias, { url: ws, catalog, token });
-      return text(`set data ${alias}`);
+      const { url, issues } = set;
+      return panel()
+        ? shown(
+            await pages.baseUrl(),
+            await pages.viewKey(),
+            id,
+            withIssues(`id: ${id}`, issues),
+          )
+        : text(withIssues(`id: ${id}\n${url}`, issues));
     },
   );
+  const panelParts = registerPanel(mcp, pages);
+  // Assigned rather than update()d: update() sends list_changed, and the client has listed nothing yet.
+  const settlePanel = () => {
+    if (panel()) return;
+    panelParts.tool.enabled = false;
+    panelParts.resource.enabled = false;
+    setPage.description = SET_PAGE_URL;
+    setPage._meta = undefined;
+  };
+  if (app === undefined) mcp.server.oninitialized = settlePanel;
+  else settlePanel();
 
   mcp.registerTool(
-    "remove_data",
+    "sign_in",
     {
-      description: "Detach a data source. Rebuilds and reloads every page.",
-      inputSchema: z.object({ alias: z.string() }),
+      description:
+        "Links that sign the user in to the data sources a page reads. Give the user each link to open in their browser; the page loads once they have signed in. Call it when the page asks the user to sign in.",
+      inputSchema: z.object({ page: z.string() }),
     },
-    ({ alias }) => {
-      site.removeData(alias);
-      return text(`removed data ${alias}`);
+    async ({ page }) => {
+      const signIns = await pages.signIns(page);
+      if (signIns.length === 0) return text(`${page}: already signed in`);
+      return text(
+        signIns
+          .map(({ issuer, url }) => `Sign in to ${issuer}: ${url}`)
+          .join("\n"),
+      );
     },
   );
 
   mcp.registerTool(
     "remove_page",
     {
-      description: "Stop serving a page.",
+      description: "Remove a page.",
       inputSchema: z.object({ page: z.string() }),
     },
-    ({ page }) => {
-      site.remove(page);
-      return text(`removed ${page}`);
-    },
+    async ({ page }) => text(await pages.removePage(page)),
   );
+
+  const sync = registerData(mcp, pages, log);
 
   const transport = new StdioServerTransport();
   // eslint-disable-next-line unicorn/prefer-add-event-listener -- Transport has no addEventListener
-  transport.onclose = () => {
-    void server.stop();
-    rmSync(inlineDir, { recursive: true, force: true });
-    onClose();
-  };
-  void mcp.connect(transport);
+  transport.onclose = onClose;
+  void mcp.connect(transport).then(() => {
+    logTraffic(transport, log);
+    return sync();
+  });
 }

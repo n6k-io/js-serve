@@ -19,6 +19,8 @@
   },
   "scripts": {
     "test": "bun test",
+    "test:panel": "bun scripts/panel-check/index.ts",
+    "eval": "N6K_EVALS=1 bun test evals",
     "tags": "bun scripts/tag-release.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -29,9 +31,11 @@
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.33.1-dev114.0",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/server": "^2.4.0",
     "@n6k.io/build": "^0.8.0",
-    "@n6k.io/db": "^0.13.6",
+    "@n6k.io/db": "^0.13.9",
     "@n6k.io/runtime": "^0.2.0",
     "@n6k.io/ui": "^0.11.1",
     "@tailwindcss/node": "^4.3.5",
@@ -42,6 +46,8 @@
     "commander": "^15.1.0",
     "esbuild": "^0.28.2",
     "lucide-react": "^1.24.0",
+    "nanoid": "^6.0.2",
+    "pino": "^10.4.0",
     "radix-ui": "^1.7.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -63,5 +69,8 @@
     "prettier": "^3.8.1",
     "typescript": "6.0.3",
     "typescript-eslint": "^8.61.0"
+  },
+  "optionalDependencies": {
+    "@duckdb/node-api": "2.0.0-r.1"
   }
 }

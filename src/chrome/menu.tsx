@@ -1,5 +1,13 @@
 import { useSyncExternalStore } from "react";
-import { Code, Copy, Download, Ellipsis, FileText, Link2 } from "lucide-react";
+import {
+  Code,
+  Copy,
+  Download,
+  Ellipsis,
+  FileText,
+  Link2,
+  LogOut,
+} from "lucide-react";
 import { Button } from "@n6k.io/ui/components/ui/button";
 import {
   DropdownMenu,
@@ -8,6 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@n6k.io/ui/components/ui/dropdown-menu";
+import { useSignOut } from "../data-tree";
 import { download, fetchSource } from "./source";
 import type { View } from "./view";
 
@@ -34,6 +43,7 @@ export function Menu({
   onView: (view: View) => void;
 }) {
   const secure = useSecureContext();
+  const signOut = useSignOut();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -80,6 +90,15 @@ export function Menu({
           <Download />
           Download .mdx
         </DropdownMenuItem>
+        {signOut && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={signOut}>
+              <LogOut />
+              Sign out
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -1,12 +1,12 @@
+import { messageOf } from "./errors";
+
 export class OidcError extends Error {}
 
 const PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
 const LOGIN_SCOPES = ["openid", "email", "offline_access"];
-const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 
 export type OidcOptions = {
   log?: (line: string) => void;
-  sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 };
 
@@ -16,7 +16,7 @@ export type Endpoints = {
   issuer: string;
   clientId: string;
   tokenEndpoint: string;
-  deviceEndpoint: string;
+  authorizationEndpoint: string;
   scopes: string[];
 };
 
@@ -43,17 +43,14 @@ function num(doc: Json, key: string): number | undefined {
     : undefined;
 }
 
-async function getJson(url: string): Promise<Json> {
+async function fetchJson(url: string): Promise<Json | undefined> {
   let res: Response;
   try {
     res = await fetch(url);
   } catch (err) {
-    throw new OidcError(
-      `${url}: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new OidcError(`${url}: ${messageOf(err)}`);
   }
-  if (res.status === 404)
-    throw new OidcError(`${url} not found: the server does not offer sign-in`);
+  if (res.status === 404) return undefined;
   if (!res.ok) throw new OidcError(`${url}: HTTP ${res.status}`);
   const doc: unknown = await res.json().catch(() => {});
   if (!isJson(doc)) throw new OidcError(`${url}: not a JSON object`);
@@ -90,9 +87,11 @@ export function protectedResourceUrl(wsUrl: string): string {
   return `${scheme}//${url.host}${PROTECTED_RESOURCE_PATH}`;
 }
 
-export async function discover(wsUrl: string): Promise<Endpoints> {
+// Undefined when the server publishes no protected-resource metadata.
+export async function discover(wsUrl: string): Promise<Endpoints | undefined> {
   const metadataUrl = protectedResourceUrl(wsUrl);
-  const resource = await getJson(metadataUrl);
+  const resource = await fetchJson(metadataUrl);
+  if (!resource) return undefined;
   const servers = resource.authorization_servers;
   if (
     !Array.isArray(servers) ||
@@ -104,7 +103,8 @@ export async function discover(wsUrl: string): Promise<Endpoints> {
   const clientId = str(resource, "client_id", metadataUrl);
 
   const configUrl = `${issuer.replace(/\/$/, "")}/.well-known/openid-configuration`;
-  const config = await getJson(configUrl);
+  const config = await fetchJson(configUrl);
+  if (!config) throw new OidcError(`${configUrl}: not found`);
   const supported = Array.isArray(config.scopes_supported)
     ? config.scopes_supported.filter((s) => typeof s === "string")
     : [];
@@ -112,7 +112,7 @@ export async function discover(wsUrl: string): Promise<Endpoints> {
     issuer,
     clientId,
     tokenEndpoint: str(config, "token_endpoint", configUrl),
-    deviceEndpoint: str(config, "device_authorization_endpoint", configUrl),
+    authorizationEndpoint: str(config, "authorization_endpoint", configUrl),
     scopes:
       supported.length === 0
         ? LOGIN_SCOPES
@@ -163,48 +163,58 @@ function readTokens(doc: Json, url: string, now: number): Tokens {
   };
 }
 
-export async function deviceLogin(
-  endpoints: Endpoints,
-  options: Required<OidcOptions>,
-): Promise<Tokens> {
-  const { deviceEndpoint, tokenEndpoint, clientId } = endpoints;
-  const started = await postForm(deviceEndpoint, {
-    client_id: clientId,
-    scope: endpoints.scopes.join(" "),
-  });
-  if (started.status !== 200) throw oauthError(deviceEndpoint, started.doc);
-  const deviceCode = str(started.doc, "device_code", deviceEndpoint);
-  const userCode = str(started.doc, "user_code", deviceEndpoint);
-  const verify =
-    optionalStr(started.doc, "verification_uri_complete") ??
-    str(started.doc, "verification_uri", deviceEndpoint);
-  let interval = (num(started.doc, "interval") ?? 5) * 1000;
-  const deadline =
-    options.now() + (num(started.doc, "expires_in") ?? 600) * 1000;
+export type Pkce = { verifier: string; challenge: string };
 
-  options.log(`Sign in at ${verify} (code: ${userCode})`);
-  for (;;) {
-    if (options.now() >= deadline)
-      throw new OidcError(`${endpoints.issuer}: sign-in timed out`);
-    await options.sleep(interval);
-    const { status, doc } = await postForm(tokenEndpoint, {
-      grant_type: DEVICE_GRANT,
-      device_code: deviceCode,
-      client_id: clientId,
-    });
-    if (status === 200) return readTokens(doc, tokenEndpoint, options.now());
-    const error = optionalStr(doc, "error");
-    if (error === "authorization_pending") continue;
-    if (error === "slow_down") {
-      interval += 5000;
-      continue;
-    }
-    throw oauthError(tokenEndpoint, doc);
-  }
+export async function pkce(): Promise<Pkce> {
+  const verifier = Buffer.from(
+    crypto.getRandomValues(new Uint8Array(32)),
+  ).toString("base64url");
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(verifier),
+  );
+  return {
+    verifier,
+    challenge: Buffer.from(digest).toString("base64url"),
+  };
+}
+
+export function authorizeUrl(
+  endpoints: Endpoints,
+  params: { redirectUri: string; state: string; challenge: string },
+): string {
+  const url = new URL(endpoints.authorizationEndpoint);
+  url.search = new URLSearchParams({
+    response_type: "code",
+    client_id: endpoints.clientId,
+    redirect_uri: params.redirectUri,
+    scope: endpoints.scopes.join(" "),
+    state: params.state,
+    code_challenge: params.challenge,
+    code_challenge_method: "S256",
+  }).toString();
+  return url.href;
+}
+
+export async function codeGrant(
+  endpoints: Endpoints,
+  params: { code: string; verifier: string; redirectUri: string },
+  now: number,
+): Promise<Tokens> {
+  const { tokenEndpoint, clientId } = endpoints;
+  const { status, doc } = await postForm(tokenEndpoint, {
+    grant_type: "authorization_code",
+    code: params.code,
+    code_verifier: params.verifier,
+    redirect_uri: params.redirectUri,
+    client_id: clientId,
+  });
+  if (status !== 200) throw oauthError(tokenEndpoint, doc);
+  return readTokens(doc, tokenEndpoint, now);
 }
 
 export async function refreshGrant(
-  endpoints: Endpoints,
+  endpoints: Pick<Endpoints, "tokenEndpoint" | "clientId">,
   refresh: string,
   now: number,
 ): Promise<Tokens> {

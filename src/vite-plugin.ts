@@ -1,21 +1,21 @@
 import path from "node:path";
 import { realpathSync } from "node:fs";
-import type { Plugin } from "vite";
+import type { Plugin, PluginOption } from "vite";
+import react from "@vitejs/plugin-react";
 import { compileN6kMdx } from "@n6k.io/build/pipeline";
 import { buildCss } from "./css";
+import { codeOf } from "./errors";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
-export type RootProps = {
+export type DataSources = {
   data: Record<string, string>;
   tokens: Record<string, string>;
   catalogs?: Record<string, string>;
-  oidc?: string[];
 };
 
 export type LayoutProps = {
-  app?: string;
   page: string;
-  pages?: string[];
+  title?: string;
   source: string;
 };
 
@@ -24,7 +24,7 @@ export type PageSource = {
   file: string;
   layout: string;
   layoutProps: LayoutProps;
-  rootProps: () => RootProps;
+  dataSources: () => DataSources;
 };
 
 const ENTRY = "\0n6k-entry:";
@@ -54,17 +54,22 @@ function entryModule(page: PageSource): string {
   const key = JSON.stringify(page.key);
   return `import { createElement } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
+import { hydrate } from "@tanstack/react-query";
 import Root from ${JSON.stringify(path.join(SRC_DIR, "root.tsx"))};
 import { newQueryClient } from ${JSON.stringify(path.join(SRC_DIR, "query-client.ts"))};
-import { CLIENT_DATA } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
+import { CLIENT_DATA, STATE_ID } from ${JSON.stringify(path.join(SRC_DIR, "request.ts"))};
 import Layout from ${JSON.stringify(page.layout)};
 import Page from ${JSON.stringify(page.file)};
 import ${JSON.stringify(`${CSS_IMPORT}${encodeURIComponent(page.key)}.css`)};
 document.querySelector(${JSON.stringify(`style[${SSR_STYLE_ATTR}]`)})?.remove();
+const client = newQueryClient();
+const state = document.getElementById(STATE_ID);
+if (state) hydrate(client, JSON.parse(state.textContent));
+const content = createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page));
 const tree = createElement(
   Root,
-  { ...${JSON.stringify(page.rootProps())}, client: newQueryClient() },
-  createElement(Layout, ${JSON.stringify(page.layoutProps)}, createElement(Page)),
+  { page: ${key}, aliases: ${JSON.stringify(Object.keys(page.dataSources().data))}, client },
+  content,
 );
 const container = document.getElementById("root");
 const onRecoverableError = (error) => {
@@ -82,13 +87,14 @@ import.meta.hot?.on(${JSON.stringify(RELOAD_EVENT)}, (key) => {
 function realPath(file: string): string {
   try {
     return realpathSync(file);
-  } catch {
-    return file;
+  } catch (err) {
+    if (codeOf(err) === "ENOENT") return file;
+    throw err;
   }
 }
 
 // Pages live outside SERVE_ROOT and may lack their own node_modules; bare
-// imports retry from SRC_DIR, as esbuild's nodePaths did.
+// imports retry from SRC_DIR.
 function resolveFallback(): Plugin {
   const fromServe = path.join(SRC_DIR, "root.tsx");
   return {
@@ -167,8 +173,32 @@ function pages(page: (key: string) => PageSource | undefined): Plugin {
   };
 }
 
+export const N6K_RESOLVE = { dedupe: ["react", "react-dom"] };
+
+// A dependency first seen after startup makes Vite reload every open page; the MCP panel's
+// host-written document comes back empty from a reload. `include` lists what the scan misses.
+export const N6K_OPTIMIZE_DEPS = {
+  entries: [
+    path.join(SRC_DIR, "root.tsx"),
+    path.join(SRC_DIR, "mdx-components.tsx"),
+  ],
+  include: [
+    "react",
+    "react-dom/client",
+    "react/jsx-dev-runtime",
+    "shiki",
+    "@tanstack/react-query",
+    "lucide-react",
+  ],
+};
+
 export function n6kServePlugins(
   page: (key: string) => PageSource | undefined,
-): Plugin[] {
-  return [resolveFallback(), mdx(), pages(page)];
+): PluginOption[] {
+  return [
+    resolveFallback(),
+    mdx(),
+    pages(page),
+    react({ include: /\.(mdx|[jt]sx?)$/ }),
+  ];
 }

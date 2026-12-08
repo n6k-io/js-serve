@@ -1,118 +1,20 @@
+import { rmSync } from "node:fs";
 import { afterEach, expect, test } from "bun:test";
-import { OidcError, OidcLogins, protectedResourceUrl } from "./oidc";
-import { SavedLogins, type RefreshStore } from "./saved-logins";
+import { OidcError, protectedResourceUrl } from "./oidc-grants";
+import {
+  REDIRECT,
+  dirs,
+  fakeIdp,
+  harness,
+  jwt,
+  servers,
+  signIn,
+} from "./oidc-kit";
 
-type Form = Record<string, string>;
-
-function fakeIdp(script: {
-  deviceReplies: object[];
-  refreshReplies: object[];
-}) {
-  const deviceReplies = [...script.deviceReplies];
-  const refreshReplies = [...script.refreshReplies];
-  const requests: Form[] = [];
-  let deviceStarts = 0;
-  const server = Bun.serve({
-    port: 0,
-    async fetch(req) {
-      const { pathname, origin: base } = new URL(req.url);
-      if (pathname === "/n6kd/.well-known/oauth-protected-resource")
-        return Response.json({
-          resource: "n6kd",
-          authorization_servers: [`${base}/realm`],
-          client_id: "n6k-cli",
-        });
-      if (pathname === "/realm/.well-known/openid-configuration")
-        return Response.json({
-          token_endpoint: `${base}/token`,
-          device_authorization_endpoint: `${base}/device`,
-          scopes_supported: ["openid", "offline_access"],
-        });
-      const form = Object.fromEntries(new URLSearchParams(await req.text()));
-      requests.push(form);
-      if (pathname === "/device") {
-        deviceStarts++;
-        return Response.json({
-          device_code: "dc",
-          user_code: "UC",
-          verification_uri: `${base}/verify`,
-          interval: 1,
-          expires_in: 600,
-        });
-      }
-      if (pathname === "/token") {
-        const reply =
-          form.grant_type === "refresh_token"
-            ? refreshReplies.shift()
-            : deviceReplies.shift();
-        if (!reply)
-          return Response.json({ error: "exhausted" }, { status: 400 });
-        return Response.json(reply, {
-          status: "error" in reply ? 400 : 200,
-        });
-      }
-      return new Response("not found", { status: 404 });
-    },
-  });
-  return {
-    server,
-    requests,
-    deviceStarts: () => deviceStarts,
-  };
-}
-
-const servers: { stop: (force?: boolean) => unknown }[] = [];
 afterEach(() => {
   for (const s of servers.splice(0)) s.stop(true);
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
-
-function memoryStore(initial: Record<string, string> = {}) {
-  const saved = new Map(Object.entries(initial));
-  const store: RefreshStore = {
-    get: async (name) => saved.get(name) ?? null,
-    set: async (name, value) => {
-      saved.set(name, value);
-    },
-    delete: async (name) => saved.delete(name),
-  };
-  return { store, saved };
-}
-
-function harness(initial: Record<string, string> = {}) {
-  let now = 1_000_000;
-  const sleeps: number[] = [];
-  const logs: string[] = [];
-  const { store, saved } = memoryStore(initial);
-  const logins = new OidcLogins(new SavedLogins(store), {
-    log: (line) => logs.push(line),
-    sleep: async (ms) => {
-      sleeps.push(ms);
-      now += ms;
-    },
-    now: () => now,
-  });
-  return { logins, saved, sleeps, logs, advance: (ms: number) => (now += ms) };
-}
-
-function n6kdAt(idp: ReturnType<typeof fakeIdp>): string {
-  return `ws://localhost:${idp.server.port}/ws`;
-}
-
-function withMetadataAtRoot(idp: ReturnType<typeof fakeIdp>) {
-  const proxy = Bun.serve({
-    port: 0,
-    fetch(req) {
-      const { pathname } = new URL(req.url);
-      if (pathname === "/.well-known/oauth-protected-resource")
-        return fetch(
-          `http://localhost:${idp.server.port}/n6kd/.well-known/oauth-protected-resource`,
-        );
-      return new Response("not found", { status: 404 });
-    },
-  });
-  servers.push(proxy);
-  return `ws://localhost:${proxy.port}/ws`;
-}
 
 test("protectedResourceUrl maps ws/wss to http/https on the same host", () => {
   expect(protectedResourceUrl("ws://h:8080/ws")).toBe(
@@ -123,181 +25,155 @@ test("protectedResourceUrl maps ws/wss to http/https on the same host", () => {
   );
 });
 
-test("device login polls through pending and slow_down", async () => {
-  const idp = fakeIdp({
-    deviceReplies: [
-      { error: "authorization_pending" },
-      { error: "slow_down" },
-      { access_token: "a1", refresh_token: "r1", expires_in: 300 },
-    ],
-    refreshReplies: [],
+test("a server without protected-resource metadata offers no sign-in", async () => {
+  const plain = Bun.serve({
+    port: 0,
+    fetch: () => new Response("", { status: 404 }),
   });
-  servers.push(idp.server);
+  servers.push(plain);
   const h = harness();
-  const session = await h.logins.sessionFor(withMetadataAtRoot(idp));
-
-  expect(await session.token()).toBe("a1");
-  expect(h.sleeps).toEqual([1000, 1000, 6000]);
-  expect(h.logs).toEqual([
-    `Sign in at http://localhost:${idp.server.port}/verify (code: UC)`,
-    `signed in to http://localhost:${idp.server.port}/realm as unknown user`,
-  ]);
-  expect(idp.requests[0]).toEqual({
-    client_id: "n6k-cli",
-    scope: "openid offline_access",
-  });
-});
-
-test("refreshes near expiry and keeps the rotated refresh token", async () => {
-  const idp = fakeIdp({
-    deviceReplies: [
-      { access_token: "a1", refresh_token: "r1", expires_in: 300 },
-    ],
-    refreshReplies: [
-      { access_token: "a2", refresh_token: "r2", expires_in: 300 },
-      { access_token: "a3", expires_in: 300 },
-      { access_token: "a4", expires_in: 300 },
-    ],
-  });
-  servers.push(idp.server);
-  const h = harness();
-  const session = await h.logins.sessionFor(withMetadataAtRoot(idp));
-
-  h.advance(250_000);
-  const [x, y] = await Promise.all([session.token(), session.token()]);
-  expect([x, y]).toEqual(["a2", "a2"]);
-  h.advance(250_000);
-  expect(await session.token()).toBe("a3");
-  h.advance(250_000);
-  expect(await session.token()).toBe("a4");
-
-  const refreshes = idp.requests.filter(
-    (r) => r.grant_type === "refresh_token",
+  expect(await h.logins.status(`ws://localhost:${plain.port}/ws`)).toBe(
+    undefined,
   );
-  expect(refreshes.map((r) => r.refresh_token)).toEqual(["r1", "r2", "r2"]);
 });
 
-function savedKey(idp: ReturnType<typeof fakeIdp>): string {
-  return `http://localhost:${idp.server.port}/realm n6k-cli`;
-}
-
-test("device login saves the refresh token, refresh saves the rotated one", async () => {
+test("sign-in sends PKCE and state, then stores an n6k_refresh secret", async () => {
   const idp = fakeIdp({
-    deviceReplies: [
-      { access_token: "a1", refresh_token: "r1", expires_in: 300 },
-    ],
-    refreshReplies: [
-      { access_token: "a2", refresh_token: "r2", expires_in: 300 },
-    ],
-  });
-  servers.push(idp.server);
-  const h = harness();
-  const session = await h.logins.sessionFor(withMetadataAtRoot(idp));
-  expect(h.saved.get(savedKey(idp))).toBe("r1");
-  h.advance(250_000);
-  expect(await session.token()).toBe("a2");
-  expect(h.saved.get(savedKey(idp))).toBe("r2");
-});
-
-test("a saved refresh token skips the device login", async () => {
-  const idp = fakeIdp({
-    deviceReplies: [],
-    refreshReplies: [
-      { access_token: "a1", refresh_token: "r2", expires_in: 300 },
-    ],
-  });
-  servers.push(idp.server);
-  const h = harness({ [savedKey(idp)]: "r1" });
-  const session = await h.logins.sessionFor(withMetadataAtRoot(idp));
-  expect(await session.token()).toBe("a1");
-  expect(idp.deviceStarts()).toBe(0);
-  expect(h.logs).toEqual([
-    `using saved sign-in for http://localhost:${idp.server.port}/realm as unknown user`,
-  ]);
-  expect(h.saved.get(savedKey(idp))).toBe("r2");
-});
-
-test("a rejected saved refresh token falls back to device login", async () => {
-  const idp = fakeIdp({
-    deviceReplies: [
-      { access_token: "a1", refresh_token: "r9", expires_in: 300 },
-    ],
-    refreshReplies: [{ error: "invalid_grant" }],
-  });
-  servers.push(idp.server);
-  const h = harness({ [savedKey(idp)]: "stale" });
-  const session = await h.logins.sessionFor(withMetadataAtRoot(idp));
-  expect(await session.token()).toBe("a1");
-  expect(idp.deviceStarts()).toBe(1);
-  expect(h.logs[0]).toContain("rejected");
-  expect(h.saved.get(savedKey(idp))).toBe("r9");
-});
-
-function jwt(claims: object): string {
-  return `x.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.y`;
-}
-
-test("a rejected refresh while running signs in again", async () => {
-  const idp = fakeIdp({
-    deviceReplies: [
-      { access_token: "a1", refresh_token: "r1", expires_in: 300 },
+    codeReplies: [
       {
-        access_token: jwt({ preferred_username: "grace" }),
-        refresh_token: "r2",
+        access_token: jwt({ preferred_username: "maya" }),
+        refresh_token: "r1",
         expires_in: 300,
       },
     ],
-    refreshReplies: [{ error: "invalid_grant", error_description: "revoked" }],
   });
-  servers.push(idp.server);
   const h = harness();
-  const session = await h.logins.sessionFor(withMetadataAtRoot(idp));
-  h.advance(250_000);
-  expect(await session.token()).toBe(jwt({ preferred_username: "grace" }));
-  expect(idp.deviceStarts()).toBe(2);
-  const issuer = `http://localhost:${idp.server.port}/realm`;
-  expect(h.logs.slice(2)).toEqual([
-    `sign-in for ${issuer} expired: http://localhost:${idp.server.port}/token: invalid_grant (revoked)`,
-    `Sign in at http://localhost:${idp.server.port}/verify (code: UC)`,
-    `signed in to ${issuer} as grace`,
+  expect(await h.logins.status(idp.ws)).toEqual({
+    issuer: idp.issuer,
+    signedIn: false,
+  });
+  const { url, user } = await signIn(h, idp);
+
+  expect(url.origin + url.pathname).toBe(
+    `http://localhost:${new URL(idp.issuer).port}/auth`,
+  );
+  const params = Object.fromEntries(url.searchParams);
+  expect(params).toMatchObject({
+    response_type: "code",
+    client_id: "n6k-cli",
+    redirect_uri: REDIRECT,
+    scope: "openid offline_access",
+    code_challenge_method: "S256",
+  });
+  const exchange = idp.requests[0]!;
+  expect(exchange).toMatchObject({
+    grant_type: "authorization_code",
+    code: "the-code",
+    redirect_uri: REDIRECT,
+    client_id: "n6k-cli",
+  });
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(exchange.code_verifier),
+  );
+  expect(Buffer.from(digest).toString("base64url")).toBe(
+    params.code_challenge!,
+  );
+
+  expect(user).toEqual({ user: "maya", returnTo: undefined });
+  const name = `n6kd_login_localhost_${new URL(idp.ws).port}`;
+  expect(await h.saved.names()).toEqual([name]);
+  expect(await h.logins.status(idp.ws)).toEqual({
+    issuer: idp.issuer,
+    signedIn: true,
+  });
+  expect(h.logs).toEqual([
+    `signed in to ${idp.issuer} as maya; stored ${name} for ${idp.scope}`,
   ]);
-  expect(h.saved.get(savedKey(idp))).toBe("r2");
 });
 
-test("servers on one issuer share a single login", async () => {
+test("each server on an issuer needs its own sign-in", async () => {
   const idp = fakeIdp({
-    deviceReplies: [
-      { access_token: "a1", refresh_token: "r1", expires_in: 300 },
-    ],
-    refreshReplies: [],
+    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
   });
-  servers.push(idp.server);
+  const other = Bun.serve({
+    port: 0,
+    fetch: (req) =>
+      new URL(req.url).pathname === "/.well-known/oauth-protected-resource"
+        ? fetch(
+            `${idp.ws.replace("ws:", "http:").replace("/ws", "")}/.well-known/oauth-protected-resource`,
+          )
+        : new Response("not found", { status: 404 }),
+  });
+  servers.push(other);
   const h = harness();
-  const a = await h.logins.sessionFor(withMetadataAtRoot(idp));
-  const b = await h.logins.sessionFor(withMetadataAtRoot(idp));
-  expect(a).toBe(b);
-  expect(idp.deviceStarts()).toBe(1);
+  await signIn(h, idp);
+  expect(await h.logins.status(`ws://localhost:${other.port}/ws`)).toEqual({
+    issuer: idp.issuer,
+    signedIn: false,
+  });
 });
 
-test("a server without protected-resource metadata fails", async () => {
-  const idp = fakeIdp({ deviceReplies: [], refreshReplies: [] });
-  servers.push(idp.server);
+test("a token reply without a refresh token stores nothing", async () => {
+  const idp = fakeIdp({ codeReplies: [{ access_token: "a1" }] });
   const h = harness();
-  const err = await h.logins.sessionFor(n6kdAt(idp)).catch((e) => e);
-  expect(err).toBeInstanceOf(OidcError);
-  expect(err.message).toContain("does not offer sign-in");
+  await expect(signIn(h, idp)).rejects.toThrow("returned no refresh token");
+  expect(await h.saved.names()).toEqual([]);
 });
 
-test("a denied device login fails", async () => {
+test("logout drops every stored login", async () => {
   const idp = fakeIdp({
-    deviceReplies: [{ error: "access_denied", error_description: "no" }],
-    refreshReplies: [],
+    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
   });
-  servers.push(idp.server);
   const h = harness();
-  const err = await h.logins
-    .sessionFor(withMetadataAtRoot(idp))
-    .catch((e) => e);
-  expect(err).toBeInstanceOf(OidcError);
-  expect(err.message).toContain("access_denied (no)");
+  await signIn(h, idp);
+  await h.logins.logout();
+  expect(await h.saved.names()).toEqual([]);
+});
+
+test("an unknown or reused state is refused", async () => {
+  const idp = fakeIdp({
+    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
+  });
+  const h = harness();
+  await expect(h.logins.complete("nope", "c")).rejects.toBeInstanceOf(
+    OidcError,
+  );
+  const { state } = await signIn(h, idp);
+  await expect(h.logins.complete(state, "c")).rejects.toThrow(
+    "unknown or expired",
+  );
+});
+
+test("returnTo comes back from the callback, and only to loopback", async () => {
+  const idp = fakeIdp({
+    codeReplies: [{ access_token: "a1", refresh_token: "r1", expires_in: 300 }],
+  });
+  const h = harness();
+  await expect(
+    h.logins.start(idp.ws, REDIRECT, "https://evil.example/x"),
+  ).rejects.toThrow("not a loopback URL");
+  const url = new URL(
+    await h.logins.start(idp.ws, REDIRECT, "http://127.0.0.1:3000/?a=1"),
+  );
+  const done = await h.logins.complete(url.searchParams.get("state")!, "c");
+  expect(done.returnTo).toBe("http://127.0.0.1:3000/?a=1");
+});
+
+test("an expired sign-in is refused", async () => {
+  const idp = fakeIdp({});
+  const h = harness();
+  const url = new URL(await h.logins.start(idp.ws, REDIRECT));
+  h.advance(11 * 60_000);
+  await expect(
+    h.logins.complete(url.searchParams.get("state")!, "c"),
+  ).rejects.toThrow("unknown or expired");
+});
+
+test("an issuer without an authorization endpoint fails", async () => {
+  const idp = fakeIdp({ authorizationEndpoint: false });
+  const h = harness();
+  await expect(h.logins.start(idp.ws, REDIRECT)).rejects.toThrow(
+    "missing authorization_endpoint",
+  );
 });

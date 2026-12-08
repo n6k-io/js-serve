@@ -1,13 +1,16 @@
-export const INSTRUCTIONS = `n6k-serve renders MDX pages in the browser with live data.
+export const INSTRUCTIONS = `n6k-serve renders MDX pages with live data.
 
 Pages
-- set_page takes an absolute .mdx path or inline mdx and returns the page URL, or the build error.
+- set_page(mdx) adds a page and returns its id; set_page(mdx, page=id) replaces it. A \`title:\` in the frontmatter names the page. Its description says how the user sees it. Pages persist across restarts.
 - Every @n6k.io/ui component and control is in scope without imports. Find them with search_components and read props with describe_component.
 
 Data
-- set_data(alias, url, token, catalog?) attaches the server's catalog \`catalog\` (default \`alias\`) as \`alias\`. url is n6k(s)://host[:port] or ws(s)://…. Queries run in DuckDB (wasm) in the browser; reference tables as \`alias.table\`.
+- Data comes from n6k servers in a shared config: list_servers, add_server and remove_server manage them; list_catalogs lists what each serves.
+- attach(server, catalog, alias?) makes a catalog readable under an alias (default: the catalog name). Every page reads every alias; reference tables as \`alias.schema.table\`.
+- query(sql) answers questions with rows; execute(sql) is for effects. Both run in the same DuckDB the pages read, so attached aliases and tables made with execute are visible to pages.
+- A server's own MCP tools are served as <server>_<tool>, its prompts as <server>_<prompt>, its catalog docs as n6k://<server>/<catalog>.
+- If a tool reports no login for a server, give the user the sign-in link it returns (or the n6kd auth login command), then retry; nothing needs restarting.
 - Components read data via props such as \`data\` (a relation), \`value\` (a measure expression, e.g. \`sum(amount)\`) or \`query\` (full SQL).
-- set_data and remove_data rebuild and reload every page.
 
 Controls
 - Leaf form declares state and renders the control:

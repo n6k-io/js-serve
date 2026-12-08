@@ -1,64 +1,45 @@
 import {
   OidcError,
-  deviceLogin,
+  authorizeUrl,
+  codeGrant,
   discover,
-  refreshGrant,
+  pkce,
   who,
   type Endpoints,
   type OidcOptions,
-  type Tokens,
 } from "./oidc-grants";
+import { SavedLogins, scopeOf } from "./saved-logins";
 
-import { SavedLogins, loginKey, serverOf } from "./saved-logins";
+const PENDING_MS = 10 * 60_000;
 
-export { OidcError, protectedResourceUrl } from "./oidc-grants";
+export type LoginStatus = { issuer: string; signedIn: boolean };
 
-const REFRESH_MARGIN_MS = 60_000;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-export class OidcSession {
-  private refreshing: Promise<string> | undefined;
-
-  constructor(
-    private readonly endpoints: Endpoints,
-    private tokens: Tokens,
-    private readonly now: () => number,
-    private readonly log: (line: string) => void,
-    private readonly signIn: () => Promise<Tokens>,
-    private readonly save: (refresh: string) => Promise<void>,
-  ) {}
-
-  token(): Promise<string> {
-    if (this.tokens.expiresAt - this.now() > REFRESH_MARGIN_MS)
-      return Promise.resolve(this.tokens.access);
-    this.refreshing ??= this.refresh().finally(() => {
-      this.refreshing = undefined;
-    });
-    return this.refreshing;
-  }
-
-  private async refresh(): Promise<string> {
-    const { issuer } = this.endpoints;
-    const refresh = this.tokens.refresh;
-    if (refresh) {
-      try {
-        this.tokens = await refreshGrant(this.endpoints, refresh, this.now());
-        if (this.tokens.refresh !== refresh)
-          await this.save(this.tokens.refresh!);
-        return this.tokens.access;
-      } catch (err) {
-        if (!(err instanceof OidcError)) throw err;
-        this.log(`sign-in for ${issuer} expired: ${err.message}`);
-      }
-    } else {
-      this.log(`sign-in for ${issuer} expired and cannot be refreshed`);
-    }
-    this.tokens = await this.signIn();
-    return this.tokens.access;
-  }
+function loopback(url: string): string {
+  const parsed = new URL(url);
+  if (!/^https?:$/.test(parsed.protocol) || !LOOPBACK.has(parsed.hostname))
+    throw new OidcError(`returnTo ${url}: not a loopback URL`);
+  return parsed.href;
 }
 
+type Pending = {
+  endpoints: Endpoints;
+  scope: string;
+  verifier: string;
+  redirectUri: string;
+  returnTo?: string;
+  expiresAt: number;
+};
+
+// Signs in with PKCE and stores the refresh token as the persistent n6k_refresh
+// secret `n6kd auth login` would; LoginTokens mints access tokens from it.
 export class OidcLogins {
-  private readonly sessions = new Map<string, Promise<OidcSession>>();
+  private readonly discovered = new Map<
+    string,
+    Promise<Endpoints | undefined>
+  >();
+  private readonly pending = new Map<string, Pending>();
   private readonly options: Required<OidcOptions>;
 
   constructor(
@@ -67,54 +48,102 @@ export class OidcLogins {
   ) {
     this.options = {
       log: options.log ?? ((line) => console.error(line)),
-      sleep: options.sleep ?? ((ms) => Bun.sleep(ms)),
       now: options.now ?? Date.now,
     };
   }
 
-  async sessionFor(wsUrl: string): Promise<OidcSession> {
-    const endpoints = await discover(wsUrl);
-    const key = loginKey(endpoints.issuer, endpoints.clientId);
-    let session = this.sessions.get(key);
-    if (!session) {
-      session = this.login(endpoints, key);
-      this.sessions.set(key, session);
-      session.catch(() => this.sessions.delete(key));
+  private endpoints(wsUrl: string): Promise<Endpoints | undefined> {
+    const scope = scopeOf(wsUrl);
+    let found = this.discovered.get(scope);
+    if (!found) {
+      found = discover(wsUrl);
+      this.discovered.set(scope, found);
+      found.catch(() => this.discovered.delete(scope));
     }
-    const ready = await session;
-    await this.saved.addServer(key, serverOf(wsUrl));
-    return ready;
+    return found;
   }
 
-  private async login(endpoints: Endpoints, key: string): Promise<OidcSession> {
-    const { log, now } = this.options;
-    const stored = await this.saved.refreshToken(key);
-    let tokens: Tokens | undefined;
-    if (stored) {
-      try {
-        tokens = await refreshGrant(endpoints, stored, now());
-        log(
-          `using saved sign-in for ${endpoints.issuer} as ${who(tokens.access)}`,
-        );
-      } catch (err) {
-        if (!(err instanceof OidcError)) throw err;
-        log(`saved sign-in for ${endpoints.issuer} rejected: ${err.message}`);
-        await this.saved.remove(key);
-      }
-    }
-    const save = (refresh: string) => this.saved.setRefreshToken(key, refresh);
-    const signIn = async (): Promise<Tokens> => {
-      const fresh = await deviceLogin(endpoints, this.options);
-      log(`signed in to ${endpoints.issuer} as ${who(fresh.access)}`);
-      if (fresh.refresh) await save(fresh.refresh);
-      return fresh;
+  // Undefined when the server does not offer sign-in.
+  async status(wsUrl: string): Promise<LoginStatus | undefined> {
+    const endpoints = await this.endpoints(wsUrl);
+    if (!endpoints) return undefined;
+    return {
+      issuer: endpoints.issuer,
+      signedIn: await this.saved.has(scopeOf(wsUrl)),
     };
-    if (tokens) {
-      if (tokens.refresh && tokens.refresh !== stored)
-        await save(tokens.refresh);
-    } else {
-      tokens = await signIn();
-    }
-    return new OidcSession(endpoints, tokens, now, log, signIn, save);
+  }
+
+  async start(
+    wsUrl: string,
+    redirectUri: string,
+    returnTo?: string,
+  ): Promise<string> {
+    const back = returnTo === undefined ? undefined : loopback(returnTo);
+    const endpoints = await this.endpoints(wsUrl);
+    if (!endpoints)
+      throw new OidcError(`${scopeOf(wsUrl)} does not offer sign-in`);
+    const now = this.options.now();
+    for (const [state, p] of this.pending)
+      if (p.expiresAt <= now) this.pending.delete(state);
+    const { verifier, challenge } = await pkce();
+    const state = Buffer.from(
+      crypto.getRandomValues(new Uint8Array(16)),
+    ).toString("base64url");
+    this.pending.set(state, {
+      endpoints,
+      scope: scopeOf(wsUrl),
+      verifier,
+      redirectUri,
+      returnTo: back,
+      expiresAt: now + PENDING_MS,
+    });
+    return authorizeUrl(endpoints, { redirectUri, state, challenge });
+  }
+
+  async complete(
+    state: string,
+    code: string,
+  ): Promise<{ user: string; returnTo?: string }> {
+    const p = this.pending.get(state);
+    this.pending.delete(state);
+    if (!p || p.expiresAt <= this.options.now())
+      throw new OidcError("unknown or expired sign-in; start it again");
+    const { endpoints } = p;
+    const tokens = await codeGrant(
+      endpoints,
+      { code, verifier: p.verifier, redirectUri: p.redirectUri },
+      this.options.now(),
+    );
+    if (!tokens.refresh)
+      throw new OidcError(
+        `${endpoints.issuer} returned no refresh token; the client needs offline_access`,
+      );
+    const name = await this.saved.save({
+      scope: p.scope,
+      refreshToken: tokens.refresh,
+      tokenEndpoint: endpoints.tokenEndpoint,
+      clientId: endpoints.clientId,
+    });
+    const user = who(tokens.access);
+    this.options.log(
+      `signed in to ${endpoints.issuer} as ${user}; stored ${name} for ${p.scope}`,
+    );
+    return { user, returnTo: p.returnTo };
+  }
+
+  // The issuer's redirect back to /_n6k/callback.
+  callback(
+    params: URLSearchParams,
+  ): Promise<{ user: string; returnTo?: string }> {
+    const error = params.get("error");
+    if (error)
+      throw new OidcError(
+        [error, params.get("error_description")].filter(Boolean).join(": "),
+      );
+    return this.complete(params.get("state") ?? "", params.get("code") ?? "");
+  }
+
+  async logout(): Promise<void> {
+    await this.saved.removeAll();
   }
 }

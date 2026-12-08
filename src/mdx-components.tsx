@@ -7,13 +7,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@n6k.io/ui/components/ui/select";
+import { bounded } from "./component-boundary";
+
+const boundedN6k = bounded(n6k);
 
 // Passed to the build as `mdxComponents`. A tag that is neither
 // here nor imported by the page still builds and fails at render.
 // `Controls` is the name @n6k.io/build's remark-controls emits for `::X[…]`.
 export function useMDXComponents(components: MDXComponents): MDXComponents {
   return {
-    ...n6k,
+    ...boundedN6k,
     Controls: n6k.controls,
     SelectContent,
     SelectItem,

@@ -1,12 +1,13 @@
-import { Cloud, CloudAlert, CloudCheck } from "lucide-react";
+import { useSyncExternalStore } from "react";
+import { CloudAlert, CloudCheck, LoaderCircle } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useDuckDB } from "@n6k.io/ui/duckdb";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@n6k.io/ui/components/ui/popover";
-import { useDataStatus, type DataState } from "../root";
+import { SUMMARY_ID, type ServerRender } from "../request";
+import { useDataStatus, type DataState } from "../data-tree";
 
 type Level = "none" | "ok" | "pending" | "warn" | "error";
 type Row = { label: string; level: Level; detail: string };
@@ -22,16 +23,13 @@ const RANK: Record<Level, number> = {
 const DATA: Record<DataState, { level: Level; detail: string }> = {
   connected: { level: "ok", detail: "connected" },
   connecting: { level: "pending", detail: "connecting…" },
-  reconnecting: { level: "warn", detail: "reconnecting…" },
-  "sign-in": { level: "warn", detail: "waiting for sign-in, see terminal" },
-  disconnected: { level: "error", detail: "disconnected" },
   error: { level: "error", detail: "error" },
 };
 
 const ICON: Record<Level, LucideIcon> = {
   none: CloudCheck,
   ok: CloudCheck,
-  pending: Cloud,
+  pending: LoaderCircle,
   warn: CloudAlert,
   error: CloudAlert,
 };
@@ -52,23 +50,61 @@ const DOT: Record<Level, string> = {
   error: "bg-destructive",
 };
 
-function useRows(): Row[] {
-  const { status, error } = useDuckDB();
-  const engine: Row = {
-    label: "DuckDB",
-    level: status === "ready" ? "ok" : status === "error" ? "error" : "pending",
-    detail: error ?? (status === "ready" ? "ready" : "starting…"),
+let summary: ServerRender | null | undefined;
+
+function readSummary(): ServerRender | null {
+  if (summary === undefined) {
+    const text = document.querySelector(`#${SUMMARY_ID}`)?.textContent;
+    const parsed: ServerRender | null = text ? JSON.parse(text) : null;
+    summary = parsed;
+  }
+  return summary;
+}
+
+const unsubscribe = () => {};
+const subscribeNothing = () => unsubscribe;
+
+// Null while hydrating, matching the server render, then the embedded summary.
+function useServerRender(): ServerRender | null {
+  return useSyncExternalStore(subscribeNothing, readSummary, () => null);
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function serverRow(render: ServerRender): Row {
+  const label = "Server render";
+  if (render.error)
+    return { label, level: "error", detail: `failed: ${render.error}` };
+  if (render.skipped)
+    return { label, level: "warn", detail: `no data: ${render.skipped}` };
+  const problems = Object.entries(render.failures).map(
+    ([alias, message]) => `${alias}: ${message}`,
+  );
+  if (render.failedReads > 0)
+    problems.push(`${plural(render.failedReads, "read")} failed`);
+  const done = `${plural(render.reads, "read")} in ${render.ms} ms`;
+  return {
+    label,
+    level: problems.length > 0 ? "warn" : "ok",
+    detail: [done, ...problems].join("; "),
   };
+}
+
+function useRows(): Row[] {
+  const render = useServerRender();
   const data = Object.entries(useDataStatus()).map(([alias, state]): Row => ({
     label: alias,
     ...DATA[state],
   }));
+  const server = render ? [serverRow(render)] : [];
   if (data.length === 0)
     return [
-      engine,
+      ...server,
       { label: "Data", level: "none", detail: "no data sources attached" },
     ];
-  return [engine, ...data];
+  return [...server, ...data];
 }
 
 export function Status() {
@@ -84,7 +120,10 @@ export function Status() {
           aria-label="Status"
           className={`flex items-center rounded-ui p-1 hover:bg-accent ${ICON_COLOR[level]}`}
         >
-          <Icon className="size-4" aria-hidden />
+          <Icon
+            className={`size-4 ${level === "pending" ? "animate-spin" : ""}`}
+            aria-hidden
+          />
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" side="bottom" className="w-80">
