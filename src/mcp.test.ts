@@ -7,6 +7,7 @@ import {
   lockFile,
   pageServerPid,
   pagesDir,
+  serverStatus,
   setReply,
   spawnMcp,
   stopPageServer,
@@ -185,6 +186,7 @@ test("every mcp process shares one page server; pages outlive it", async () => {
   await Promise.all([a.init(), b.init()]);
   const pid = pageServerPid(dir);
   expect(pid).toBeDefined();
+  expect(await serverStatus(dir)).toMatch(/^clients +2$/m);
 
   const set = await a.call("set_page", { mdx: "# shared" });
   const shared = setReply(set.text);

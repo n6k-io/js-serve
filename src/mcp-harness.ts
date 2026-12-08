@@ -36,6 +36,16 @@ function homeEnv(home: string): Record<string, string> {
   return { ...env, HOME: home };
 }
 
+// `n6k-serve mcp server`'s output, run with home as HOME.
+export async function serverStatus(home: string): Promise<string> {
+  const proc = Bun.spawn(["bun", CLI, "mcp", "server"], {
+    env: homeEnv(home),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  return new Response(proc.stdout).text();
+}
+
 export const lockFile = (home: string) =>
   path.join(mcpStateDir({ HOME: home }), "server.lock");
 export const logFile = (home: string) =>

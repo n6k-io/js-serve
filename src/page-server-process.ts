@@ -100,6 +100,14 @@ export async function stopServer(lock: Running): Promise<void> {
     throw new PagesError(`page server ${lock.pid} did not stop`);
 }
 
+// How many mcp processes hold a connection to it; undefined from a server older than the count.
+export async function clientCount(lock: Running): Promise<number | undefined> {
+  const res = await fetch(new URL(`${CONTROL_PREFIX}clients`, lock.url), {
+    headers: { authorization: `Bearer ${lock.token}` },
+  });
+  return res.ok ? Number(await res.text()) : undefined;
+}
+
 // The running page server, if any.
 export async function runningServer(): Promise<Running | undefined> {
   const lock = readLock();

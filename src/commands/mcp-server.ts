@@ -1,5 +1,6 @@
 import { LOG } from "../page-lock";
 import {
+  clientCount,
   findOrStartServer,
   runningServer,
   stopServer,
@@ -20,7 +21,7 @@ function uptime(ms: number): string {
   return shown.map(([n, unit]) => `${n}${unit}`).join(" ");
 }
 
-function describe(lock: Running): string[] {
+function describe(lock: Running, clients?: string): string[] {
   const rows: [string, string][] = [
     ["pid", String(lock.pid)],
     [
@@ -35,12 +36,18 @@ function describe(lock: Running): string[] {
     ["log", LOG],
     ["pages", PAGES_DIR],
   ];
+  if (clients !== undefined) rows.push(["clients", clients]);
   return rows.map(([k, v]) => `${k.padEnd(8)} ${v}`);
 }
 
 export async function serverInfo(): Promise<string[]> {
   const lock = await runningServer();
-  return lock ? describe(lock) : ["no page server running"];
+  if (!lock) return ["no page server running"];
+  const clients = await clientCount(lock);
+  return describe(
+    lock,
+    clients === undefined ? "unknown (restart the server)" : String(clients),
+  );
 }
 
 // A running server comes back on its own port with its own config.

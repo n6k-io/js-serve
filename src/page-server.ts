@@ -190,6 +190,10 @@ export async function runPageServer(
         send(res, 200, version);
         break;
       }
+      case "clients": {
+        send(res, 200, String(connections));
+        break;
+      }
       case "connect": {
         hold(req, res);
         break;

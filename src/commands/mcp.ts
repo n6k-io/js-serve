@@ -14,7 +14,7 @@ import {
   type ServerFlags,
 } from "./options";
 
-// `mcp`, `mcp server info|restart`, and the hidden `page-server` that mcp processes share.
+// `mcp`, `mcp server [restart]`, and the hidden `page-server` that mcp processes share.
 export function registerMcp(program: Command, ctx: Context): void {
   const mcp = withPageServerFlags(program.command("mcp"))
     .description(
@@ -29,10 +29,11 @@ export function registerMcp(program: Command, ctx: Context): void {
       await serveMcp(pageServerOptions(flags), flags.app, ctx);
     });
 
-  const server = mcp.command("server").description("the shared page server");
-  server
-    .command("info")
-    .description("pid, uptime, URL, config and log of the running page server")
+  const server = mcp
+    .command("server")
+    .description(
+      "pid, uptime, URL, config, log and connected mcp clients of the running page server",
+    )
     .action(async () => {
       for (const line of await serverInfo()) console.log(line);
       ctx.exit(0);
