@@ -1,5 +1,5 @@
 import path from "node:path";
-import type { Command } from "commander";
+import { Option, type Command } from "commander";
 import type { ServeOptions } from "../server";
 
 // Thrown for bad input; cli.ts prints the message and exits 1.
@@ -25,6 +25,8 @@ export type ServerFlags = {
   origin: string[];
   ssr: boolean;
   config?: string;
+  pagesDir?: string;
+  layout?: string;
 };
 export type DataFlags = { data: string[] };
 
@@ -57,7 +59,27 @@ export function withPageServerFlags(cmd: Command): Command {
     .option(
       "--config <file>",
       "data servers and aliases (default: $XDG_CONFIG_HOME/n6k/mcp/servers.yaml)",
+    )
+    .option(
+      "--pages-dir <dir>",
+      "directory of .mdx pages (default: $XDG_DATA_HOME/n6k/mcp/pages)",
+    )
+    .option(
+      "--layout <module>",
+      "layout component for every page, imported like a JS import",
     );
+}
+
+// Set by an mcp process that spawns the page server; one started by hand runs until killed.
+export const exitWhenIdle = () =>
+  new Option("--exit-when-idle").default(false).hideHelp();
+
+export function resolveLayout(spec: string): string {
+  try {
+    return Bun.resolveSync(spec, process.cwd());
+  } catch (err) {
+    usage(`--layout ${spec}: ${messageOf(err)}`);
+  }
 }
 
 export function withDataFlags(cmd: Command): Command {
@@ -79,6 +101,10 @@ export function serveOptions(flags: ServerFlags): ServeOptions {
     origins: flags.origin,
     ssr: flags.ssr,
     ...(flags.config !== undefined && { config: path.resolve(flags.config) }),
+    ...(flags.pagesDir !== undefined && {
+      pagesDir: path.resolve(flags.pagesDir),
+    }),
+    ...(flags.layout !== undefined && { layout: resolveLayout(flags.layout) }),
   };
 }
 

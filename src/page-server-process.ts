@@ -14,10 +14,9 @@ import { PagesError } from "./pages";
 import { SRC_DIR, STATE_DIR } from "./paths";
 import type { ServeOptions } from "./server";
 
-export type Running = Required<
-  Omit<LockInfo, "viewKey" | "started" | "config">
-> &
-  Pick<LockInfo, "viewKey" | "started" | "config">;
+type Optional = "viewKey" | "started" | "config" | "pagesDir" | "layout";
+export type Running = Required<Omit<LockInfo, Optional>> &
+  Pick<LockInfo, Optional>;
 
 const START_TIMEOUT_MS = 60_000;
 const CLI = path.join(SRC_DIR, "cli.ts");
@@ -45,13 +44,18 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
     process.execPath,
     [
       CLI,
-      "page-server",
+      "pages",
+      "--exit-when-idle",
       "--port",
       String(options.port),
       "--host",
       options.hostname,
       ...(options.ssr === false ? ["--no-ssr"] : []),
       ...(options.config === undefined ? [] : ["--config", options.config]),
+      ...(options.pagesDir === undefined
+        ? []
+        : ["--pages-dir", options.pagesDir]),
+      ...(options.layout === undefined ? [] : ["--layout", options.layout]),
     ],
     { detached: true, stdio: ["ignore", log, log] },
   );

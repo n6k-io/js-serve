@@ -4,7 +4,7 @@ import { registerLogout } from "./commands/logout";
 import { registerMcp } from "./commands/mcp";
 import { UsageError, type Context } from "./commands/options";
 import { registerPage } from "./commands/page";
-import { registerSite } from "./commands/site";
+import { registerPages } from "./commands/pages";
 import pkg from "../package.json";
 
 const ctx: Context = {
@@ -17,7 +17,7 @@ const program = new Command("n6k-serve")
   .version(pkg.version);
 
 registerPage(program);
-registerSite(program);
+registerPages(program, ctx);
 registerMcp(program, ctx);
 registerLogout(program, ctx);
 

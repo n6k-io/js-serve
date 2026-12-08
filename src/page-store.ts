@@ -1,10 +1,10 @@
 import path from "node:path";
-import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { FAVICON, sourceUrl } from "./files-route";
 import { PagesError, name } from "./pages";
-import { DEFAULT_LAYOUT, PAGES_DIR } from "./paths";
 import type { ServedPage, Site } from "./server";
 import type { RootProps } from "./vite-plugin";
+import { watchDir } from "./watch";
 
 const FRONTMATTER = /^---\s*\n([\s\S]*?)---\s*\n/;
 
@@ -36,7 +36,6 @@ function checkNoAttach(content: string): void {
     );
 }
 
-// Pages are `<page>.mdx` files in PAGES_DIR.
 // `title:` in the frontmatter, else the page id; malformed frontmatter is the build's error to report.
 function titleOf(mdx: string, page: string): string {
   let title: unknown;
@@ -48,16 +47,25 @@ function titleOf(mdx: string, page: string): string {
   return typeof title === "string" && title.trim() !== "" ? title.trim() : page;
 }
 
+const PAGE_FILE = /^([A-Za-z0-9_-]+)\.mdx$/;
+
+// Pages are `<page>.mdx` files in dir; files added or removed by hand are picked up.
 export class PageStore implements Site {
   private readonly entries = new Map<string, ServedPage>();
+  private readonly unwatch: () => void;
 
   constructor(
+    readonly dir: string,
+    private readonly layout: string,
     private readonly onChange: (key: string) => void,
     private readonly sources: () => RootProps,
   ) {
-    mkdirSync(PAGES_DIR, { recursive: true });
-    for (const file of readdirSync(PAGES_DIR))
-      if (file.endsWith(".mdx")) this.load(path.basename(file, ".mdx"));
+    mkdirSync(dir, { recursive: true });
+    for (const file of readdirSync(dir)) {
+      const page = PAGE_FILE.exec(file)?.[1];
+      if (page !== undefined) this.load(page);
+    }
+    this.unwatch = watchDir(dir, (file) => this.changed(file));
   }
 
   resolve: Site["resolve"] = (pathname) => {
@@ -76,14 +84,42 @@ export class PageStore implements Site {
     return [...this.entries.keys()];
   }
 
+  close(): void {
+    this.unwatch();
+  }
+
+  private fileOf(page: string): string {
+    return path.join(this.dir, `${page}.mdx`);
+  }
+
+  private changed(file: string): void {
+    const page = PAGE_FILE.exec(file)?.[1];
+    if (page === undefined) return;
+    if (!existsSync(this.fileOf(page))) {
+      if (this.entries.delete(page)) this.onChange(page);
+      return;
+    }
+    const served = this.entries.get(page);
+    if (!served) {
+      this.load(page);
+      return;
+    }
+    this.retitle(served, readFileSync(served.file, "utf8"));
+  }
+
+  private retitle(served: ServedPage, content: string): void {
+    served.title = titleOf(content, served.key);
+    served.layoutProps.title = served.title;
+  }
+
   private load(page: string): ServedPage {
-    const file = path.join(PAGES_DIR, `${page}.mdx`);
+    const file = this.fileOf(page);
     const title = titleOf(readFileSync(file, "utf8"), page);
     const served: ServedPage = {
       title,
       key: page,
       file,
-      layout: DEFAULT_LAYOUT,
+      layout: this.layout,
       layoutProps: { page, title, source: sourceUrl(page) },
       rootProps: this.sources,
     };
@@ -94,19 +130,17 @@ export class PageStore implements Site {
   async set(page: string, content: string): Promise<ServedPage> {
     name(page, "page");
     checkNoAttach(content);
-    const file = path.join(PAGES_DIR, `${page}.mdx`);
     const existed = this.entries.has(page);
-    await Bun.write(file, content);
+    await Bun.write(this.fileOf(page), content);
     const served = this.entries.get(page) ?? this.load(page);
-    served.title = titleOf(content, page);
-    served.layoutProps.title = served.title;
+    this.retitle(served, content);
     if (existed) this.onChange(page);
     return served;
   }
 
   remove(page: string): void {
     if (!this.entries.delete(page)) throw new PagesError(`no page ${page}`);
-    rmSync(path.join(PAGES_DIR, `${page}.mdx`), { force: true });
+    rmSync(this.fileOf(page), { force: true });
     this.onChange(page);
   }
 }

@@ -20,6 +20,8 @@ export type LockInfo = {
   // ms since the epoch.
   started?: number;
   config?: string;
+  pagesDir?: string;
+  layout?: string;
 };
 
 export function readLock(): LockInfo | undefined {

@@ -35,22 +35,10 @@ export function registerPage(program: Command): void {
     .description("serve one .mdx page")
     .argument("<page.mdx>")
     .option("--layout <module>", "layout component, imported like a JS import")
-    .action(
-      async (
-        arg: string,
-        flags: ServerFlags & DataFlags & { layout?: string },
-      ) => {
-        let layout = DEFAULT_LAYOUT;
-        if (flags.layout !== undefined) {
-          try {
-            layout = Bun.resolveSync(flags.layout, process.cwd());
-          } catch (err) {
-            usage(`--layout ${flags.layout}: ${messageOf(err)}`);
-          }
-        }
-        await servePage(arg, flags, serveOptions(flags), layout);
-      },
-    );
+    .action(async (arg: string, flags: ServerFlags & DataFlags) => {
+      const options = serveOptions(flags);
+      await servePage(arg, flags, options, options.layout ?? DEFAULT_LAYOUT);
+    });
 
   withDataFlags(withServerFlags(program.command("sql")))
     .description("serve the SQL editor")

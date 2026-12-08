@@ -7,26 +7,16 @@ breadcrumb, status, a menu with view source) above the `Page` column from
 
 ```sh
 n6k-serve page page.mdx --layout ./layout.tsx   # relative to the current directory
-```
-
-In a `pages.yml`, `layout:` sits at the top level or per app (the app's wins),
-relative to the `pages.yml`:
-
-```yaml
-layout: ./layout.tsx
-apps:
-  sales:
-    layout: ./sales-layout.tsx
+n6k-serve pages --layout ./layout.tsx           # every page in --pages-dir
 ```
 
 A layout receives `LayoutProps`:
 
-| prop     | type        |                                             |
-| -------- | ----------- | ------------------------------------------- |
-| `app`    | `string?`   | app name; `n6k-serve site` only             |
-| `page`   | `string`    | page name                                   |
-| `pages`  | `string[]?` | the app's page names; `n6k-serve site` only |
-| `source` | `string`    | URL serving the page's `.mdx` source        |
+| prop     | type      |                                       |
+| -------- | --------- | ------------------------------------- |
+| `page`   | `string`  | page name                             |
+| `title`  | `string?` | frontmatter `title:`; `pages` only    |
+| `source` | `string`  | URL serving the page's `.mdx` source  |
 
 Keep the header in a custom layout with `Chrome` from `@n6k.io/serve/chrome`;
 leave it out for a bare page.

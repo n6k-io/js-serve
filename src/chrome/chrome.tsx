@@ -8,10 +8,8 @@ import { Status } from "./status";
 import { useView } from "./view";
 
 export function Chrome({
-  app,
   page,
   title = page,
-  pages,
   source,
   children,
 }: LayoutProps & { children: ReactNode }) {
@@ -25,7 +23,7 @@ export function Chrome({
       <header className="sticky top-0 z-10 flex h-11 items-center justify-between bg-background px-4">
         <div className="flex min-w-0 items-center gap-2">
           <Logo className="size-5 shrink-0" />
-          <Breadcrumb app={app} page={page} title={title} pages={pages} />
+          <Breadcrumb title={title} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Status />

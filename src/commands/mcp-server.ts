@@ -6,7 +6,6 @@ import {
   stopServer,
   type Running,
 } from "../page-server-process";
-import { PAGES_DIR } from "../paths";
 import type { ServeOptions } from "../server";
 
 function uptime(ms: number): string {
@@ -34,7 +33,8 @@ function describe(lock: Running, clients?: string): string[] {
     ["version", lock.version],
     ["config", lock.config ?? "unknown"],
     ["log", LOG],
-    ["pages", PAGES_DIR],
+    ["pages", lock.pagesDir ?? "unknown"],
+    ["layout", lock.layout ?? "unknown"],
   ];
   if (clients !== undefined) rows.push(["clients", clients]);
   return rows.map(([k, v]) => `${k.padEnd(8)} ${v}`);
@@ -60,6 +60,8 @@ export async function restartServer(defaults: ServeOptions): Promise<string[]> {
       hostname: new URL(lock.url).hostname,
       port: lock.port,
       ...(lock.config !== undefined && { config: lock.config }),
+      ...(lock.pagesDir !== undefined && { pagesDir: lock.pagesDir }),
+      ...(lock.layout !== undefined && { layout: lock.layout }),
     };
     await stopServer(lock);
   }

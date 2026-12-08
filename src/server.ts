@@ -75,6 +75,9 @@ export type ServeOptions = {
   data?: ServerData;
   // The page server's data config; the default is mcpConfigFile().
   config?: string;
+  // The page server's .mdx pages; the default is mcpPagesDir().
+  pagesDir?: string;
+  layout?: string;
   // Runs before every other route; true when it answered the request.
   control?: (
     req: IncomingMessage,

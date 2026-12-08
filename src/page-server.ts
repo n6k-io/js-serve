@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "./data-routes";
 import { DataSession, sessionData } from "./data-session";
-import { mcpConfigFile } from "./paths";
+import { DEFAULT_LAYOUT, mcpConfigFile, mcpPagesDir } from "./paths";
 import { PageStore } from "./page-store";
 import { loadNative, type Native } from "./ssr-data";
 import { OidcLogins } from "./oidc";
@@ -36,17 +36,18 @@ function random(): string {
 }
 
 // The one HTTP server shared by every `n6k-serve mcp` process; they find it through LOCK.
-// Resolves once it has shut down: no connections left for the grace period, or a signal.
+// Resolves once it has shut down: on a signal, or with exitWhenIdle when no connections are left for the grace period.
 export async function runPageServer(
   options: ServeOptions,
   version: string,
+  exitWhenIdle: boolean,
 ): Promise<void> {
   const token = random();
   const viewKey = random();
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
-  const log = openLog(SERVER_LOG, "page-server");
+  const log = openLog(SERVER_LOG, "pages");
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
   const tokens = new LoginTokens(saved, log);
@@ -74,6 +75,8 @@ export async function runPageServer(
     version,
   );
   const site = new PageStore(
+    options.pagesDir ?? mcpPagesDir(),
+    options.layout ?? DEFAULT_LAYOUT,
     (key) => reloadPage(server, key),
     () => session.sources(),
   );
@@ -263,6 +266,8 @@ export async function runPageServer(
       version,
       started: Date.now(),
       config: session.file,
+      pagesDir: site.dir,
+      layout: options.layout ?? DEFAULT_LAYOUT,
     }),
   );
   console.error(`n6k-serve page server ${server.url}`);
@@ -272,13 +277,15 @@ export async function runPageServer(
   const shutdown = async () => {
     clearTimeout(timer);
     if (readLock()?.pid === process.pid) rmSync(LOCK, { force: true });
+    site.close();
     await server.stop();
     log.info("stopped");
     stopped.resolve();
   };
   const idle = () => {
     clearTimeout(timer);
-    if (connections === 0) timer = setTimeout(() => void shutdown(), grace);
+    if (exitWhenIdle && connections === 0)
+      timer = setTimeout(() => void shutdown(), grace);
   };
   process.on("SIGTERM", () => void shutdown());
   process.on("SIGINT", () => void shutdown());

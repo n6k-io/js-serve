@@ -53,7 +53,6 @@ export const secretDir = (env: Env = process.env) =>
   path.join(env.HOME ?? os.homedir(), ".duckdb", "stored_secrets");
 
 export const STATE_DIR = mcpStateDir();
-export const PAGES_DIR = mcpPagesDir();
 export const EXTENSION_DIR = path.join(cacheDir(), "duckdb");
 
 export const DEFAULT_LAYOUT = path.join(SRC_DIR, "layouts", "default.tsx");
