@@ -65,7 +65,8 @@ test("source route serves the single page under the empty key", async () => {
 test("source route refuses a request without a token", async () => {
   const server = await serve(siteWith("p", "# P\n"));
   const url = new URL(sourceUrl("p"), server.url);
-  expect((await fetch(url)).status).toBe(403);
+  const refused = await fetch(url);
+  expect(refused.status).toBe(403);
   const ok = await fetch(url, { headers: ROOT });
   expect(await ok.text()).toBe("# P\n");
 });

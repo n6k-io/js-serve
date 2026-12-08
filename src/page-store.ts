@@ -111,6 +111,7 @@ export class PageStore implements Site {
       return;
     }
     this.retitle(served, readFileSync(served.file, "utf8"));
+    this.onChange(page);
   }
 
   private retitle(served: ServedPage, content: string): void {

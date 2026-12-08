@@ -92,7 +92,7 @@ for (const [args, capabilities, on] of [
       expect(setPage?.description).not.toContain("side panel");
       const set = await mcp.call("set_page", { mdx: "# p\n" });
       const { id, url } = setReply(set.text);
-      expect(url).toMatch(new RegExp(`^http://.*/${id}/\\?token=`));
+      expect(url).toMatch(new RegExp(String.raw`^http://.*/${id}/\?token=`));
     }
     expect(listChanged(mcp)).toBe(false);
   }, 60_000);
@@ -104,7 +104,7 @@ test("set_page returns the URL as text only without a panel", async () => {
   const plainSet = await plain.call("set_page", { mdx: "# p\n" });
   const plainPage = setReply(plainSet.text);
   expect(plainPage.url).toMatch(
-    new RegExp(`^http://.*/${plainPage.id}/\\?token=`),
+    new RegExp(String.raw`^http://.*/${plainPage.id}/\?token=`),
   );
 
   const mcp = started();

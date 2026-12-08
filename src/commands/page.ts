@@ -170,10 +170,11 @@ async function servePage(
       const nextData = resolveDataFor();
       const next = dataSourcesOf(nextData);
       data = nextData;
-      if (JSON.stringify(next) === JSON.stringify(sources)) return;
+      const dataChanged = JSON.stringify(next) !== JSON.stringify(sources);
       sources = next;
       reloadPage(server, "");
-      console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
+      if (dataChanged)
+        console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
     } catch (err) {
       console.error(messageOf(err));
     }

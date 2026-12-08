@@ -37,7 +37,7 @@ test("a secret other users can read is refused", () => {
 });
 
 test("a page token opens its page until it expires", () => {
-  let now = 1_000;
+  let now = 1000;
   const auth = new Auth(Buffer.alloc(32, 1), () => now);
   const token = auth.pageToken("p");
   const req = request({ "x-n6k-token": token });

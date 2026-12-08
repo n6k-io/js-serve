@@ -116,7 +116,7 @@ test("mcp adds, stores and removes pages", async () => {
   expect(set.isError).toBe(false);
   const { id: p, url } = setReply(set.text);
   expect(p).toMatch(/^[0-9a-z]{12}$/);
-  expect(url).toMatch(new RegExp(`^http://.*/${p}/\\?token=`));
+  expect(url).toMatch(new RegExp(String.raw`^http://.*/${p}/\?token=`));
   expect(await status(url)).toBe(200);
   expect(await status(bare(url))).toBe(403);
   const [jsonUrl] = split(new URL(PAGE_PREFIX + p, url));

@@ -28,7 +28,7 @@ async function fetchPage(key: string): Promise<PageJson> {
 }
 
 function embedded<T>(id: string): T | undefined {
-  const text = document.getElementById(id)?.textContent;
+  const text = document.querySelector(`#${id}`)?.textContent;
   if (!text) return undefined;
   const value: T = JSON.parse(text);
   return value;
@@ -55,7 +55,7 @@ export async function mount(
       <PageView data={page} Layout={Layout} />
     </Root>
   );
-  const container = document.getElementById("root");
+  const container = document.querySelector("#root");
   if (!container) throw new Error("n6k: no #root");
   let root: ReactRoot;
   if (container.hasChildNodes())
@@ -68,8 +68,11 @@ export async function mount(
     if (changed !== key) return;
     const next = await fetchPage(key);
     // Root opens its data connections for the aliases it starts with.
-    if (next.aliases.join("\n") !== data.aliases.join("\n")) location.reload();
-    else root.render(tree(next));
+    if (next.aliases.join("\n") === data.aliases.join("\n")) {
+      root.render(tree(next));
+    } else {
+      location.reload();
+    }
     data = next;
   });
 }

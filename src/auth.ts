@@ -12,8 +12,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { configDir } from "./paths";
 import { TOKEN_HEADER, TOKEN_PARAM } from "./request";
 
-export { TOKEN_HEADER, TOKEN_PARAM };
-
 export const REFUSED = "refused: no valid n6k-serve token";
 // Accepts a page token for any page.
 export const ANY_PAGE = Symbol("any page");
@@ -107,6 +105,17 @@ export class Auth {
     return `n6k_session_${port}`;
   }
 
+  // One per page, so opening another page does not close this one.
+  private pageCookiePrefix(port: number): string {
+    return `n6k_page_${port}_`;
+  }
+
+  private pageCookieName(port: number, page: string): string {
+    return (
+      this.pageCookiePrefix(port) + Buffer.from(page).toString("base64url")
+    );
+  }
+
   private pageTokenFor(token: string, page: string | typeof ANY_PAGE) {
     const scope = this.scopeOf(token);
     if (!scope?.startsWith("page:")) return false;
@@ -130,8 +139,24 @@ export class Auth {
     page?: string | typeof ANY_PAGE,
   ): boolean {
     if (this.isRoot(req)) return true;
-    const session = cookies(req).get(this.cookieName(port));
+    const jar = cookies(req);
+    const session = jar.get(this.cookieName(port));
     if (session !== undefined && this.scopeOf(session) === "session")
+      return true;
+    const pageCookies =
+      page === undefined
+        ? []
+        : page === ANY_PAGE
+          ? [...jar]
+              .filter(([name]) => name.startsWith(this.pageCookiePrefix(port)))
+              .map(([, value]) => value)
+          : [jar.get(this.pageCookieName(port, page))];
+    if (
+      page !== undefined &&
+      pageCookies.some(
+        (token) => token !== undefined && this.pageTokenFor(token, page),
+      )
+    )
       return true;
     const header = req.headers[TOKEN_HEADER];
     const given = [
@@ -146,18 +171,29 @@ export class Auth {
     );
   }
 
-  // A navigation carrying `?token=`: trade it for the session cookie and
-  // redirect to the same URL without it. True when it answered.
+  // A navigation carrying `?token=`: trade it for a cookie and redirect to
+  // the same URL without it. The root secret becomes a session for every page;
+  // a page token, a cookie for its page alone. True when it answered.
   exchange(res: ServerResponse, url: URL, port: number): boolean {
-    if (!url.searchParams.has(TOKEN_PARAM)) return false;
+    const token = url.searchParams.get(TOKEN_PARAM);
+    if (token === null) return false;
+    const scope = this.scopeOf(token);
+    let cookie: string;
+    if (same(token, this.root))
+      cookie = `${this.cookieName(port)}=${this.sessionToken()}; Max-Age=${SESSION_MS / 1000}`;
+    else if (scope?.startsWith("page:"))
+      cookie = `${this.pageCookieName(port, scope.slice(5))}=${token}; Max-Age=${PAGE_MS / 1000}`;
+    else return false;
     const clean = new URL(url);
     clean.searchParams.delete(TOKEN_PARAM);
     res.writeHead(303, {
       Location: clean.pathname + clean.search,
-      "Set-Cookie": `${this.cookieName(port)}=${this.sessionToken()}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_MS / 1000}`,
+      "Set-Cookie": `${cookie}; HttpOnly; SameSite=Strict; Path=/`,
       "Cache-Control": "no-store",
     });
     res.end();
     return true;
   }
 }
+
+export { TOKEN_HEADER, TOKEN_PARAM } from "./request";

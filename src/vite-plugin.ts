@@ -2,9 +2,8 @@ import path from "node:path";
 import type { Plugin, PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import { MDX_PAGE } from "@n6k.io/build/pipeline";
-import { RELOAD_EVENT, SSR_STYLE_ATTR } from "./request";
+import { SSR_STYLE_ATTR } from "./request";
 
-export { RELOAD_EVENT, SSR_STYLE_ATTR };
 import { cssReads, invalidateCss, pageCss } from "./css";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
@@ -144,3 +143,5 @@ export function n6kServePlugins(
 ): PluginOption[] {
   return [resolveFallback(), pages(page), react()];
 }
+
+export { RELOAD_EVENT, SSR_STYLE_ATTR } from "./request";

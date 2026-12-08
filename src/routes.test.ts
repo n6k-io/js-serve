@@ -239,6 +239,27 @@ test("a ?token= navigation is traded for a session cookie", async () => {
   expect(stale.status).toBe(403);
 });
 
+test("a page token's cookie opens only that page", async () => {
+  const server = await gated();
+  const opened = await fetch(
+    `${server.url}?token=${TEST_AUTH.pageToken("p")}`,
+    { redirect: "manual" },
+  );
+  expect(opened.status).toBe(303);
+  const cookie = (opened.headers.get("set-cookie") ?? "").split(";", 1)[0]!;
+  expect(cookie).not.toContain("n6k_session_");
+  const headers = { cookie };
+  expect(await status(server, "", { headers })).toEqual(["", 200]);
+  expect(await status(server, "_n6k/status/p", { headers })).toEqual([
+    "_n6k/status/p",
+    200,
+  ]);
+  expect(await status(server, "_n6k/status/q", { headers })).toEqual([
+    "_n6k/status/q",
+    403,
+  ]);
+});
+
 test("the sign-in callback and Vite's modules answer without a token", async () => {
   const server = await gated();
   const callback = await fetch(`${server.url}_n6k/callback?code=x`);

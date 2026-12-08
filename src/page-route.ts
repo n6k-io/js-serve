@@ -2,10 +2,8 @@ import type { ServerResponse } from "node:http";
 import { REFUSED } from "./auth";
 import { messageOf } from "./errors";
 import { pageData } from "./page-data";
-import { PAGE_PREFIX } from "./request";
-import { send, type Refused, type Site } from "./server";
 
-export { PAGE_PREFIX };
+import { send, type Refused, type Site } from "./server";
 
 export async function servePageData(
   site: Site,
@@ -27,3 +25,5 @@ export async function servePageData(
     send(res, 400, messageOf(err));
   }
 }
+
+export { PAGE_PREFIX } from "./request";
