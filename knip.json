@@ -2,6 +2,7 @@
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "entry": [
     "src/mdx-components.tsx",
+    "src/page-client.tsx",
     "src/layouts/*.tsx",
     "src/mcp-app/loader.ts",
     "src/mcp-app/preamble.ts",

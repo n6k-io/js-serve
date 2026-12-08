@@ -143,5 +143,3 @@ export function n6kServePlugins(
 ): PluginOption[] {
   return [resolveFallback(), pages(page), react()];
 }
-
-export { RELOAD_EVENT, SSR_STYLE_ATTR } from "./request";

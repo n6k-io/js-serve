@@ -13,11 +13,16 @@ import { openLog, stderrLog } from "./log";
 import { LoginTokens } from "./login-tokens";
 import { scopeOf } from "./saved-logins";
 import { SavedLogins } from "./saved-logins";
-import { CONTROL_PREFIX, PING_MS, readLock } from "./page-lock";
+import {
+  CONTROL_PREFIX,
+  CONTROL_PROTOCOL,
+  PING_MS,
+  readLock,
+} from "./page-lock";
 import { readBody } from "./query-route";
 import { CALLBACK_PATH } from "./sign-in";
 import {
-  checkPage,
+  invalidatePageCss,
   reloadPage,
   send,
   startServer,
@@ -123,7 +128,7 @@ export async function runPageServer(
       const { mdx }: SetBody = JSON.parse(await readBody(req));
       const page = await site.set(key, mdx);
       await pageData(page);
-      await checkPage(server, page);
+      invalidatePageCss(page);
       const issues = await server.check(page);
       send(res, 200, JSON.stringify({ url: urlOf(key), issues }), json);
     } catch (err) {
@@ -249,6 +254,7 @@ export async function runPageServer(
         port: server.port,
         url: server.url,
         version,
+        protocol: CONTROL_PROTOCOL,
         started: Date.now(),
         config: options.config,
         pagesDir: site.dir,

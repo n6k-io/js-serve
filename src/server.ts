@@ -33,8 +33,8 @@ import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
 import { NO_DATA, type ServerData } from "./server-data";
 import { stderrLogger } from "./vite-log";
+import { RELOAD_EVENT } from "./request";
 import {
-  RELOAD_EVENT,
   cssId,
   entryId,
   N6K_OPTIMIZE_DEPS,
@@ -261,29 +261,8 @@ export function reloadPage(server: Server, key: string): void {
   server.vite.environments.client.hot.send(RELOAD_EVENT, key);
 }
 
-// Surfaces compile and import-resolution errors across the page's own import
-// graph without a browser; Vite only warms nested imports, unawaited. Starting
-// from the entry lets import analysis mark the page file as servable. The file
-// may have just been written, ahead of the watcher event that would invalidate it.
-export async function checkPage(
-  server: Server,
-  page: ServedPage,
-): Promise<void> {
-  const client = server.vite.environments.client;
-  const { moduleGraph } = client;
-  const file = realpathSync(page.file);
-  invalidateCss(file);
-  for (const mod of moduleGraph.getModulesByFile(file) ?? [])
-    moduleGraph.invalidateModule(mod);
-  const seen = new Set<string>();
-  const visit = async (url: string): Promise<void> => {
-    if (seen.has(url) || url.includes("/node_modules/")) return;
-    seen.add(url);
-    await client.transformRequest(url);
-    const mod = await moduleGraph.getModuleByUrl(url);
-    await Promise.all(
-      [...(mod?.importedModules ?? [])].map((dep) => visit(dep.url)),
-    );
-  };
-  await visit(entryId(page.key));
+// The page's CSS is built from its file, which may have just been written,
+// ahead of the watcher event that would invalidate it.
+export function invalidatePageCss(page: ServedPage): void {
+  invalidateCss(realpathSync(page.file));
 }

@@ -150,11 +150,11 @@ test("mcp adds, stores and removes pages", async () => {
   expect(unknownPage.text).toContain("no page nope");
 
   const misformatted = await mcp.call("set_page", {
-    mdx: '<MetricBase label="x" value={0.5} valueFormat="percent" />',
+    mdx: '<MetricBase label="x" value={0.5} valueFormat="percent-bad-format" />',
   });
   expect(misformatted.isError).toBe(false);
   expect(misformatted.text).toContain("Render issues:");
-  expect(misformatted.text).toContain("invalid format: percent");
+  expect(misformatted.text).toContain("invalid format: percent-bad-format");
   await mcp.call("remove_page", { page: setReply(misformatted.text).id });
 
   const broken = await mcp.call("set_page", { mdx: "<Nope" });
