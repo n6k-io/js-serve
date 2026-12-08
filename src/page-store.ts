@@ -19,21 +19,33 @@ function listing(pages: string[]): string {
 </html>`;
 }
 
+function frontmatter(content: string): Record<string, unknown> {
+  const match = FRONTMATTER.exec(content);
+  if (!match) return {};
+  const parsed: unknown = Bun.YAML.parse(match[1]!);
+  return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ? { ...parsed }
+    : {};
+}
+
 // MCP pages read the page server's global aliases; `attach:` belongs to `n6k-serve page`.
 function checkNoAttach(content: string): void {
-  const match = FRONTMATTER.exec(content);
-  if (!match) return;
-  const parsed: unknown = Bun.YAML.parse(match[1]!);
-  if (typeof parsed === "object" && parsed !== null && "attach" in parsed)
+  if ("attach" in frontmatter(content))
     throw new PagesError(
       "pages have no attach: frontmatter; attach catalogs with the attach tool and use their aliases",
     );
 }
 
 // Pages are `<page>.mdx` files in PAGES_DIR.
-// The first `# heading`, else the page id.
+// `title:` in the frontmatter, else the page id; malformed frontmatter is the build's error to report.
 function titleOf(mdx: string, page: string): string {
-  return /^#[ \t]+(.+?)[ \t#]*$/m.exec(mdx)?.[1] ?? page;
+  let title: unknown;
+  try {
+    ({ title } = frontmatter(mdx));
+  } catch {
+    return page;
+  }
+  return typeof title === "string" && title.trim() !== "" ? title.trim() : page;
 }
 
 export class PageStore implements Site {
@@ -66,12 +78,13 @@ export class PageStore implements Site {
 
   private load(page: string): ServedPage {
     const file = path.join(PAGES_DIR, `${page}.mdx`);
+    const title = titleOf(readFileSync(file, "utf8"), page);
     const served: ServedPage = {
-      title: titleOf(readFileSync(file, "utf8"), page),
+      title,
       key: page,
       file,
       layout: DEFAULT_LAYOUT,
-      layoutProps: { page, source: sourceUrl(page) },
+      layoutProps: { page, title, source: sourceUrl(page) },
       rootProps: this.sources,
     };
     this.entries.set(page, served);
@@ -86,6 +99,7 @@ export class PageStore implements Site {
     await Bun.write(file, content);
     const served = this.entries.get(page) ?? this.load(page);
     served.title = titleOf(content, page);
+    served.layoutProps.title = served.title;
     if (existed) this.onChange(page);
     return served;
   }

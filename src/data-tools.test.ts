@@ -64,6 +64,33 @@ beforeAll(async () => {
 afterAll(() => gateway?.kill());
 
 test.skipIf(!N6KD)(
+  "attach works after the config file is emptied under a running server",
+  async () => {
+    const dir = home();
+    const mcp = started(dir);
+    await mcp.init();
+    const added = await mcp.call("add_server", { name: "gw", url: URL_WS });
+    expect(added.isError).toBe(false);
+    const attached = await mcp.call("attach", {
+      server: "gw",
+      catalog: "memory",
+    });
+    expect(attached.isError).toBe(false);
+
+    await Bun.write(configFile(dir), "servers: {}\n");
+    await mcp.call("add_server", { name: "gw", url: URL_WS });
+    const again = await mcp.call("attach", { server: "gw", catalog: "memory" });
+    expect(again.text).not.toContain("already exists");
+    expect(again.isError).toBe(false);
+    const rows = await mcp.call("query", {
+      sql: "SELECT count(*) AS n FROM memory.main.t",
+    });
+    expect(rows.text).toContain("3");
+  },
+  60_000,
+);
+
+test.skipIf(!N6KD)(
   "servers and aliases are saved, shared by pages, and survive a restart",
   async () => {
     const dir = home();

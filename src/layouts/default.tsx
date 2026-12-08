@@ -9,7 +9,7 @@ export default function DefaultLayout({
 }: LayoutProps & { children: ReactNode }) {
   return (
     <Chrome {...props}>
-      <Page title={props.page}>{children}</Page>
+      <Page title={props.title ?? props.page}>{children}</Page>
     </Chrome>
   );
 }

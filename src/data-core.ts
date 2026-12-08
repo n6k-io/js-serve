@@ -114,6 +114,13 @@ export class DataCore {
     await this.conns.run(`DETACH DATABASE IF EXISTS ${ident(alias)}`);
   }
 
+  // For an alias not in the config: a database by that name is left from before the file changed, or attached with
+  // execute, and DuckDB would refuse to attach over it.
+  protected async dropStale(alias: string): Promise<void> {
+    this.attached.delete(alias);
+    await this.conns.run(`DETACH DATABASE IF EXISTS ${ident(alias)}`);
+  }
+
   // Attaches what is configured but not yet attached; an alias that fails is left out.
   protected async attachAll(): Promise<Record<string, string>> {
     const failures: Record<string, string> = {};

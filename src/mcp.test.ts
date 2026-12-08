@@ -113,9 +113,15 @@ test("mcp adds, stores and removes pages", async () => {
   const stored = path.join(pagesDir(dir), `${p}.mdx`);
   expect(readFileSync(stored, "utf8")).toBe("# one");
 
-  const replaced = await mcp.call("set_page", { page: p, mdx: "# two" });
+  const replaced = await mcp.call("set_page", {
+    page: p,
+    mdx: "---\ntitle: Weekly two\n---\n# two",
+  });
   expect(setReply(replaced.text)).toEqual({ id: p, url });
   expect(await compiled(url)).toContain("two");
+  const html = await body(url);
+  expect(html).toContain("<title>Weekly two</title>");
+  expect(html).toMatch(/aria-current="page"[^>]*>Weekly two</);
   const unknownPage = await mcp.call("set_page", { page: "nope", mdx: "# x" });
   expect(unknownPage.isError).toBe(true);
   expect(unknownPage.text).toContain("no page nope");
@@ -159,7 +165,7 @@ test("mcp adds, stores and removes pages", async () => {
   expect(pages.map((x) => x.page).toSorted()).toEqual([bad, d, p].toSorted());
   expect(pages.find((x) => x.page === p)).toEqual({
     page: p,
-    title: "two",
+    title: "Weekly two",
     url,
   });
 
@@ -184,7 +190,7 @@ test("every mcp process shares one page server; pages outlive it", async () => {
   const shared = setReply(set.text);
   const fromB = await b.call("list_pages");
   expect(JSON.parse(fromB.text)).toEqual([
-    { page: shared.id, title: "shared", url: shared.url },
+    { page: shared.id, title: shared.id, url: shared.url },
   ]);
 
   const lock = JSON.parse(readFileSync(lockFile(dir), "utf8")) as {

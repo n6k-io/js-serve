@@ -191,6 +191,7 @@ export class DataSession extends DataCore {
         throw new DataError(
           `alias ${JSON.stringify(alias)} is already attached from ${taken.server}`,
         );
+      await this.dropStale(alias);
       const next: McpConfig = {
         ...config,
         aliases: { ...config.aliases, [alias]: { server, catalog } },

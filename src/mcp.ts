@@ -14,7 +14,7 @@ import type { PageServerClient } from "./page-server-client";
 const newPageId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 
 const SET_PAGE_BASE =
-  "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
+  "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Give the page a title with `title:` in the frontmatter. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
 const SET_PAGE_CHECK =
   "It is then rendered with 1s of data; the reply lists any render errors (`Component: message`), which break that part of the page: fix them and set_page again.";
 const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. ${SET_PAGE_CHECK} The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.`;

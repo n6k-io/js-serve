@@ -38,10 +38,12 @@ function AppPages({
 export function Breadcrumb({
   app,
   page,
+  title = page,
   pages,
 }: {
   app?: string;
   page: string;
+  title?: string;
   pages?: string[];
 }) {
   return (
@@ -59,7 +61,7 @@ export function Breadcrumb({
         )}
         <li className="inline-flex items-center gap-1">
           <span aria-current="page" className="font-normal text-foreground">
-            {page}
+            {title}
           </span>
         </li>
       </ol>

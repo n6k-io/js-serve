@@ -16,6 +16,7 @@ export type RootProps = {
 export type LayoutProps = {
   app?: string;
   page: string;
+  title?: string;
   pages?: string[];
   source: string;
 };
