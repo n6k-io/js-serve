@@ -3,9 +3,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Subprocess } from "bun";
+import pino from "pino";
+import { DataCore, sessionData, sourcesConfig } from "./data-core";
 import { SRC_DIR } from "./paths";
 import { STATE_ID, SUMMARY_ID, type ServerRender } from "./request";
 import { startServer, type ServedPage, type Server } from "./server";
+import { nativeOrReason } from "./ssr-data";
 
 const N6KD = Bun.which("n6kd");
 const PORT = 20_000 + Math.floor(Math.random() * 20_000);
@@ -65,12 +68,24 @@ beforeAll(async () => {
       catalogs: { db: "memory", typo: "datalake" },
     }),
   };
+  const log = pino({ level: "silent" });
+  const core = new DataCore(
+    () => sourcesConfig(page.rootProps()),
+    nativeOrReason(log),
+    log,
+    {
+      token: async () => TOKEN,
+      forget: () => {},
+      signInLink: async () => {},
+      logout: async () => [],
+    },
+  );
   server = await startServer(
     {
       resolve: () => ({ kind: "page", page, rest: "/" }),
       page: (key) => (key === "" ? page : undefined),
     },
-    { hostname: "127.0.0.1", port: 0, origins: [] },
+    { hostname: "127.0.0.1", port: 0, origins: [], data: sessionData(core) },
   );
 }, 60_000);
 

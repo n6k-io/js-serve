@@ -32,6 +32,11 @@ export function openLog(file: string, name: string): Logger {
   );
 }
 
+// JSON lines on stderr at warn and above, for a command run in a terminal.
+export function stderrLog(name: string): Logger {
+  return pino({ name, level: "warn" }, pino.destination(2));
+}
+
 // For a value logged as an argument: long strings are cut.
 export function brief(value: unknown, max = 500): unknown {
   const text = typeof value === "string" ? value : JSON.stringify(value);

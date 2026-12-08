@@ -1,8 +1,15 @@
 import { RESERVED } from "./data-connections";
 import { DataCore, DataError } from "./data-core";
 import { csv, describeFunctions, describeTables } from "./data-describe";
-import { checkName, extensionUrl, type McpConfig } from "./mcp-config";
-import { messageOf, sql } from "./ssr-data";
+import type { LoginHooks } from "./data-connections";
+import type { Logger } from "./log";
+import {
+  ConfigFile,
+  checkName,
+  extensionUrl,
+  type McpConfig,
+} from "./mcp-config";
+import { messageOf, sql, type Native } from "./ssr-data";
 
 export { sessionData } from "./data-core";
 
@@ -20,6 +27,24 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 // The MCP data tools, as text for the agent.
 export class DataSession extends DataCore {
+  private readonly configFile: ConfigFile;
+
+  constructor(
+    readonly file: string,
+    native: () => Promise<Native | string>,
+    log: Logger,
+    logins?: LoginHooks,
+    version = "dev",
+  ) {
+    const configFile = new ConfigFile(file);
+    super(() => configFile.get(), native, log, logins, version);
+    this.configFile = configFile;
+  }
+
+  private save(config: McpConfig): Promise<void> {
+    return this.configFile.save(config);
+  }
+
   listServers(): Promise<string> {
     return this.serial(async () => {
       const config = this.config();

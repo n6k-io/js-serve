@@ -1,5 +1,11 @@
 import path from "node:path";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
 import { FAVICON, sourceUrl } from "./files-route";
 import { PagesError, name } from "./pages";
 import type { ServedPage, Site } from "./server";

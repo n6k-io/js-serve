@@ -29,7 +29,7 @@ import { checkRender } from "./ssr";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
-import { serverData, type ServerData, type TokenSource } from "./ssr-data";
+import { NO_DATA, type ServerData } from "./ssr-data";
 import { stderrLogger } from "./vite-log";
 import {
   RELOAD_EVENT,
@@ -59,8 +59,6 @@ export type ServeOptions = {
   origins: string[];
   // Undefined when the server at url offers no sign-in.
   signIn?: (url: string) => Promise<LoginStatus | undefined>;
-  // Access tokens for sources without their own; see LoginTokens.
-  logins?: TokenSource;
   log?: Logger;
   // Lets the MCP panel, on its host's origin, read the data routes.
   viewKey?: string;
@@ -71,7 +69,7 @@ export type ServeOptions = {
     params: URLSearchParams,
   ) => Promise<{ user: string; returnTo?: string }>;
   logout?: () => Promise<void>;
-  // Replaces the per-page databases built from each page's sources.
+  // Where pages read their data; none without it.
   data?: ServerData;
   // The page server's data config; the default is mcpConfigFile().
   config?: string;
@@ -91,7 +89,6 @@ export type Server = {
   port: number;
   vite: ViteDevServer;
   check: (page: ServedPage) => Promise<string[]>;
-  forget: (key: string) => void;
   stop: () => Promise<void>;
 };
 
@@ -190,7 +187,7 @@ export async function startServer(
   site: Site,
   options: ServeOptions,
 ): Promise<Server> {
-  const data = options.data ?? serverData(options.logins, options.log);
+  const data = options.data ?? NO_DATA;
   const vite = await createServer({
     root: SERVE_ROOT,
     cacheDir: process.env.N6K_VITE_CACHE_DIR,
@@ -227,7 +224,6 @@ export async function startServer(
     port,
     vite,
     check: (page) => checkRender(vite, page, data),
-    forget: (key) => data.forget(key),
     stop: async () => {
       data.stop();
       await vite.close();

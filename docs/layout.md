@@ -12,11 +12,11 @@ n6k-serve pages --layout ./layout.tsx           # every page in --pages-dir
 
 A layout receives `LayoutProps`:
 
-| prop     | type      |                                       |
-| -------- | --------- | ------------------------------------- |
-| `page`   | `string`  | page name                             |
-| `title`  | `string?` | frontmatter `title:`; `pages` only    |
-| `source` | `string`  | URL serving the page's `.mdx` source  |
+| prop     | type      |                                      |
+| -------- | --------- | ------------------------------------ |
+| `page`   | `string`  | page name                            |
+| `title`  | `string?` | frontmatter `title:`; `pages` only   |
+| `source` | `string`  | URL serving the page's `.mdx` source |
 
 Keep the header in a custom layout with `Chrome` from `@n6k.io/serve/chrome`;
 leave it out for a bare page.

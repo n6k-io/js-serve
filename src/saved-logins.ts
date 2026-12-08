@@ -1,4 +1,5 @@
 import { secretDir } from "./paths";
+import { openInstance } from "./data-duckdb";
 import { loadNative, sql, type Native } from "./ssr-data";
 
 const unsafe = /[^A-Za-z0-9_]/g;
@@ -52,21 +53,22 @@ export class SavedLogins {
       rows: (query: string) => Promise<Record<string, unknown>[]>,
     ) => Promise<T>,
   ): Promise<T> {
-    const n = await this.native();
-    const db = await n.create({
-      // Unredacted, so login() can read the tokens; this instance runs no page SQL.
-      duckdbConfig: {
-        secret_directory: this.dir,
-        allow_unredacted_secrets: "true",
-      },
+    const { extension } = await this.native();
+    // Unredacted, so login() can read the tokens; this instance runs no page SQL.
+    const instance = await openInstance({
+      secret_directory: this.dir,
+      allow_unredacted_secrets: "true",
     });
+    const conn = await instance.connect();
     try {
+      await conn.run(`LOAD ${sql(extension)}`);
       return await work(async (query) => {
-        const reader = await db.conn.runAndReadAll(query);
+        const reader = await conn.runAndReadAll(query);
         return reader.getRowObjectsJS();
       });
     } finally {
-      db.dispose();
+      conn.disconnectSync();
+      instance.closeSync();
     }
   }
 

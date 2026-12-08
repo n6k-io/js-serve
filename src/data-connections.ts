@@ -36,6 +36,9 @@ export type LoginHooks = {
   logout: (wsUrl: string) => Promise<string[]>;
 };
 
+// The extension URL a token secret applies to: the query is not part of it.
+const secretScope = (wsUrl: string) => extensionUrl(wsUrl).split("?", 1)[0]!;
+
 // One locked-down DuckDB and its n6k connections, by server name.
 export class DataConnections {
   private created: Promise<Created> | undefined;
@@ -95,7 +98,7 @@ export class DataConnections {
   private async setToken(wsUrl: string): Promise<void> {
     const token = await this.logins?.token(wsUrl);
     if (!token) return;
-    const scope = extensionUrl(wsUrl);
+    const scope = secretScope(wsUrl);
     if (this.tokens.get(scope) === token) return;
     await this.run(secretSql(scope, token));
     this.tokens.set(scope, token);
@@ -127,6 +130,11 @@ export class DataConnections {
     if (id === undefined) return false;
     const row = await this.state(id);
     return row?.alive === true;
+  }
+
+  // Each server dialed, by name, with the URL it was dialed at.
+  connected(): [string, string][] {
+    return [...this.urls];
   }
 
   servesMcp(name: string): boolean {
@@ -230,7 +238,7 @@ export class DataConnections {
   }
 
   async logout(wsUrl: string): Promise<string[]> {
-    this.tokens.delete(extensionUrl(wsUrl));
+    this.tokens.delete(secretScope(wsUrl));
     return (await this.logins?.logout(wsUrl)) ?? [];
   }
 

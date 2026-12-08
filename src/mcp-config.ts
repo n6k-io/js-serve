@@ -39,7 +39,7 @@ export function extensionUrl(wsUrl: string): string {
     throw new ConfigError(`server url ${wsUrl} must be ws:// or wss://`);
   if (!url.pathname.endsWith("/ws"))
     throw new ConfigError(`server url ${wsUrl} must end in /ws`);
-  return `${scheme}://${url.host}${url.pathname.slice(0, -3)}`;
+  return `${scheme}://${url.host}${url.pathname.slice(0, -3)}${url.search}`;
 }
 
 function mapping(value: unknown, what: string): Record<string, unknown> {

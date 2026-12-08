@@ -4,7 +4,7 @@ import { dataRoutes } from "./data-routes";
 import { DataSession, sessionData } from "./data-session";
 import { DEFAULT_LAYOUT, mcpConfigFile, mcpPagesDir } from "./paths";
 import { PageStore } from "./page-store";
-import { loadNative, type Native } from "./ssr-data";
+import { nativeOrReason } from "./ssr-data";
 import { OidcLogins } from "./oidc";
 import { SERVER_LOG, openLog } from "./log";
 import { LoginTokens } from "./login-tokens";
@@ -51,14 +51,9 @@ export async function runPageServer(
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
   const tokens = new LoginTokens(saved, log);
-  let native: Promise<Native | string> | undefined;
   const session = new DataSession(
     options.config ?? mcpConfigFile(),
-    () =>
-      (native ??= loadNative().catch((err: unknown) => {
-        log.error({ err }, "native DuckDB unavailable");
-        return `native DuckDB unavailable: ${messageOf(err)}`;
-      })),
+    nativeOrReason(log),
     log,
     {
       token: (url) => tokens.token(url),
@@ -125,7 +120,6 @@ export async function runPageServer(
     if (req.method !== "DELETE") return send(res, 405, "PUT or DELETE");
     try {
       site.remove(key);
-      server.forget(key);
       send(res, 200, `removed ${key}`);
     } catch (err) {
       log.error({ err }, "control route failed");

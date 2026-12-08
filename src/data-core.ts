@@ -7,7 +7,7 @@ import {
 } from "./data-connections";
 import { DataRemotes } from "./data-remotes";
 import type { Logger } from "./log";
-import { ConfigFile, type McpConfig } from "./mcp-config";
+import type { McpConfig } from "./mcp-config";
 import { timed } from "./page-query";
 import {
   messageOf,
@@ -26,23 +26,28 @@ const ident = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 export type Listed = RemoteListing & { errors: Record<string, string> };
 
-// The page server's one DuckDB: every page and the MCP data tools read through it,
-// by the aliases in the config. DataSession adds the tools.
+// Under LoginTokens' 60s refresh margin, so a redial always finds a fresh token.
+const RECHECK_MS = 30_000;
+
+const attachKey = ({ server, catalog }: { server: string; catalog: string }) =>
+  `${server}\0${catalog}`;
+
+// One DuckDB that pages, and with DataSession the MCP data tools, read through,
+// by the aliases in the config.
 export class DataCore {
-  protected readonly configFile: ConfigFile;
-  protected readonly attached = new Set<string>();
+  // alias -> attachKey of what it was attached from.
+  protected readonly attached = new Map<string, string>();
   protected readonly remotes: DataRemotes;
   private queue: Promise<unknown> = Promise.resolve();
   protected readonly conns: DataConnections;
 
   constructor(
-    readonly file: string,
+    private readonly read: () => McpConfig,
     private readonly native: () => Promise<Native | string>,
     protected readonly log: Logger,
     logins?: LoginHooks,
-    private readonly version = "dev",
+    version = "dev",
   ) {
-    this.configFile = new ConfigFile(file);
     this.conns = new DataConnections(native, log, logins);
     this.remotes = new DataRemotes(this.conns, version);
   }
@@ -58,11 +63,7 @@ export class DataCore {
   }
 
   protected config(): McpConfig {
-    return this.configFile.get();
-  }
-
-  protected save(config: McpConfig): Promise<void> {
-    return this.configFile.save(config);
+    return this.read();
   }
 
   // Pages read through these; a broken config is an error on every page.
@@ -105,7 +106,7 @@ export class DataCore {
     } catch (err) {
       throw new DataError(`\`${statement}\` failed: ${messageOf(err)}`);
     }
-    this.attached.add(alias);
+    this.attached.set(alias, attachKey({ server, catalog }));
     return statement;
   }
 
@@ -121,9 +122,23 @@ export class DataCore {
     await this.conns.run(`DETACH DATABASE IF EXISTS ${ident(alias)}`);
   }
 
+  // Drops connections and aliases the config no longer has, or has changed.
+  private async prune(config: McpConfig): Promise<void> {
+    for (const [name, url] of this.conns.connected())
+      if (config.servers[name]?.url !== url) {
+        this.remotes.close(name);
+        await this.conns.disconnect(name);
+      }
+    for (const [alias, key] of this.attached) {
+      const entry = config.aliases[alias];
+      if (!entry || attachKey(entry) !== key) await this.detachAlias(alias);
+    }
+  }
+
   // Attaches what is configured but not yet attached; an alias that fails is left out.
   protected async attachAll(): Promise<Record<string, string>> {
     const failures: Record<string, string> = {};
+    await this.prune(this.config());
     const refused = await this.conns.refreshTokens();
     for (const [alias, { server }] of Object.entries(this.config().aliases)) {
       if (refused[server]) failures[alias] = refused[server];
@@ -137,33 +152,58 @@ export class DataCore {
     return failures;
   }
 
-  engine(page: string): Promise<Lookup> {
+  // The config last attached without failures, and when; see engine().
+  private checked: { key: string; at: number } | undefined;
+
+  // A page read goes straight to the pool while the config is unchanged and
+  // was attached cleanly within RECHECK_MS; otherwise it attaches first.
+  async engine(page: string): Promise<Lookup> {
+    let config: McpConfig;
+    try {
+      config = this.config();
+    } catch (err) {
+      return { engine: undefined, failures: {}, skipped: messageOf(err) };
+    }
+    const key = JSON.stringify(config);
+    const { checked } = this;
+    if (checked?.key === key && Date.now() - checked.at < RECHECK_MS)
+      return this.lookup(page, config, {});
     return this.serial(async () => {
-      const failures: Record<string, string> = {};
-      let config: McpConfig;
-      try {
-        config = this.config();
-      } catch (err) {
-        return { engine: undefined, failures, skipped: messageOf(err) };
-      }
-      const aliases = Object.keys(config.aliases);
-      if (aliases.length === 0) return { engine: undefined, failures };
+      if (Object.keys(config.aliases).length === 0)
+        return { engine: undefined, failures: {} };
       const n = await this.native();
       if (typeof n === "string")
-        return { engine: undefined, failures, skipped: n };
-      Object.assign(failures, await this.attachAll());
-      let created: Created;
-      try {
-        created = await this.conns.db();
-      } catch (err) {
-        return { engine: undefined, failures, skipped: messageOf(err) };
-      }
-      const engine: Engine = serverN6k(
-        timed(created.conn, n.toWasmShape(created.conn), page, this.log),
-        aliases,
-      );
-      return { engine, failures };
+        return { engine: undefined, failures: {}, skipped: n };
+      const failures = await this.attachAll();
+      this.checked =
+        Object.keys(failures).length === 0
+          ? { key, at: Date.now() }
+          : undefined;
+      return this.lookup(page, config, failures);
     });
+  }
+
+  private async lookup(
+    page: string,
+    config: McpConfig,
+    failures: Record<string, string>,
+  ): Promise<Lookup> {
+    const aliases = Object.keys(config.aliases);
+    if (aliases.length === 0) return { engine: undefined, failures };
+    const n = await this.native();
+    if (typeof n === "string")
+      return { engine: undefined, failures, skipped: n };
+    let created: Created;
+    try {
+      created = await this.conns.db();
+    } catch (err) {
+      return { engine: undefined, failures, skipped: messageOf(err) };
+    }
+    const engine: Engine = serverN6k(
+      timed(created.pool, n.toWasmShape, page, this.log),
+      aliases,
+    );
+    return { engine, failures };
   }
 
   // Every configured server's MCP tools, prompts and docs; errors names each server that could not connect, and why.
@@ -200,10 +240,28 @@ export class DataCore {
   }
 }
 
+// A fixed set of sources, as `n6k-serve page` reads them: one server per URL.
+export function sourcesConfig(props: RootProps): McpConfig {
+  const config: McpConfig = { servers: {}, aliases: {} };
+  const names = new Map<string, string>();
+  for (const [alias, url] of Object.entries(props.data)) {
+    let server = names.get(url);
+    if (server === undefined) {
+      server = `${new URL(url).host.replaceAll(/[^\w-]/g, "_")}_${names.size}`;
+      names.set(url, server);
+      config.servers[server] = { url };
+    }
+    config.aliases[alias] = {
+      server,
+      catalog: props.catalogs?.[alias] ?? alias,
+    };
+  }
+  return config;
+}
+
 export function sessionData(session: DataCore): ServerData {
   return {
     engineFor: (page) => session.engine(page),
-    forget: () => {},
     stop: () => session.stop(),
   };
 }

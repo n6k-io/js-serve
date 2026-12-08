@@ -3,12 +3,15 @@ import { existsSync, readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { parseAttachUrls } from "@n6k.io/build/pipeline";
 import { DataArgError, resolveData, type DataSource } from "../data-args";
+import { DataCore, sessionData, sourcesConfig } from "../data-core";
 import { sourceUrl } from "../files-route";
 import { LoginTokens } from "../login-tokens";
 import { OidcLogins } from "../oidc";
 import { PageServerClient } from "../page-server-client";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
-import { SavedLogins } from "../saved-logins";
+import { stderrLog } from "../log";
+import { SavedLogins, scopeOf } from "../saved-logins";
+import { nativeOrReason } from "../ssr-data";
 import {
   reloadPage,
   startServer,
@@ -125,10 +128,29 @@ async function servePage(
     resolve: (pathname) => ({ kind: "page", page, rest: pathname }),
     page: (key) => (key === "" ? page : undefined),
   };
+  const log = stderrLog("page");
+  const tokens = new LoginTokens(saved, log);
+  // A token given in --data, else the stored login.
+  const tokenFor = (url: string) =>
+    Object.values(data).find((s) => s.url === url && s.token !== "")?.token;
+  const core = new DataCore(
+    () => sourcesConfig(rootProps),
+    nativeOrReason(log),
+    log,
+    {
+      token: async (url) => tokenFor(url) ?? tokens.token(url),
+      forget: (url) => tokens.forget(url),
+      signInLink: async () => {},
+      logout: async (url) => {
+        tokens.forget(url);
+        return saved.remove(scopeOf(url));
+      },
+    },
+  );
   const server = await startServer(site, {
     ...options,
+    data: sessionData(core),
     signIn: (url) => logins.status(url),
-    logins: new LoginTokens(saved),
     logout: () => logins.logout(),
     login: async (alias, _page, returnTo) => {
       const source = data[alias];

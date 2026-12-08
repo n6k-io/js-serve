@@ -7,10 +7,7 @@ afterEach(async () => {
 });
 
 test("--oidc-login is an unknown option", async () => {
-  for (const args of [
-    ["site", "x.yml"],
-    ["page", "x.mdx"],
-  ]) {
+  for (const args of [["pages"], ["page", "x.mdx"]]) {
     const proc = Bun.spawn(
       ["bun", `${import.meta.dir}/cli.ts`, ...args, "--oidc-login"],
       { stdin: "ignore", stdout: "pipe", stderr: "pipe" },

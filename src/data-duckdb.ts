@@ -1,7 +1,8 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
-import type { DuckDBConnection } from "@duckdb/node-api";
+import type { DuckDBConnection, DuckDBInstance } from "@duckdb/node-api";
+import { ConnectionPool } from "./page-query";
 import { EXTENSION_DIR } from "./paths";
 import type { TextTransport } from "./remote-mcp";
 import { LOCKDOWN, sql } from "./ssr-data";
@@ -9,6 +10,8 @@ import { LOCKDOWN, sql } from "./ssr-data";
 export type Created = {
   // A query or execute from the agent gets a connection of its own from here.
   connect: () => Promise<DuckDBConnection>;
+  // Page queries, run side by side.
+  pool: ConnectionPool;
   conn: DuckDBConnection;
   // n6k_send_text runs here, so a send never waits behind a query on conn.
   sender: DuckDBConnection;
@@ -55,22 +58,32 @@ export const ON_CLOSE = "n6k_serve_on_close";
 
 export type Texts = Map<string, TextTransport>;
 
+// Every DuckDB n6k-serve opens: in memory, extensions from EXTENSION_DIR.
+export async function openInstance(
+  config: Record<string, string> = {},
+): Promise<DuckDBInstance> {
+  const { DuckDBInstance } = await import("@duckdb/node-api");
+  return DuckDBInstance.create(":memory:", {
+    allow_unsigned_extensions: "true",
+    extension_directory: EXTENSION_DIR,
+    ...config,
+  });
+}
+
 export async function openDuckDB(
   extension: string,
   texts: Texts,
 ): Promise<Created> {
-  const { DuckDBInstance, DuckDBScalarFunction, UUID, VARCHAR } =
+  const { DuckDBScalarFunction, UUID, VARCHAR } =
     await import("@duckdb/node-api");
   // Empty: logins arrive as in-memory access tokens, so nothing here reads or writes the store.
   const secrets = mkdtempSync(path.join(os.tmpdir(), "n6k-serve-secrets-"));
-  const instance = await DuckDBInstance.create(":memory:", {
-    allow_unsigned_extensions: "true",
-    extension_directory: EXTENSION_DIR,
-    secret_directory: secrets,
-  });
+  const instance = await openInstance({ secret_directory: secrets });
   const conn = await instance.connect();
   const sender = await instance.connect();
+  const pool = new ConnectionPool(() => instance.connect());
   const dispose = () => {
+    pool.close();
     sender.disconnectSync();
     conn.disconnectSync();
     instance.closeSync();
@@ -120,5 +133,5 @@ export async function openDuckDB(
     dispose();
     throw err;
   }
-  return { connect: () => instance.connect(), conn, sender, dispose };
+  return { connect: () => instance.connect(), pool, conn, sender, dispose };
 }

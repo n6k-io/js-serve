@@ -2,67 +2,66 @@ import { expect, test } from "bun:test";
 import type { DuckDBConnection } from "@duckdb/node-api";
 import type { ConnectionLike } from "@n6k.io/db";
 import pino from "pino";
-import { timed } from "./page-query";
+import { ConnectionPool, timed } from "./page-query";
 
 type Line = { msg: string; query?: number; err?: unknown };
 
-function fake() {
+const shape = (conn: DuckDBConnection) => conn as unknown as ConnectionLike;
+
+// Each fake connection fails a running "hang" when interrupted.
+function fake(size = 2) {
   const lines: Line[] = [];
   const log = pino(
     { level: "info" },
     { write: (s: string) => void lines.push(JSON.parse(s) as Line) },
   );
-  let reject: ((err: Error) => void) | undefined;
   const started: string[] = [];
-  const conn = {
-    interrupt: () => reject?.(new Error("INTERRUPT Error: Interrupted!")),
-  } as unknown as DuckDBConnection;
-  const shaped: ConnectionLike = {
-    query: (sql: string) => {
-      started.push(sql);
-      if (sql === "hang")
-        return new Promise((_, r) => (reject = r)) as ReturnType<
-          ConnectionLike["query"]
-        >;
-      return Promise.resolve({
-        schema: { fields: [] },
-        toArray: () => [],
-      });
-    },
-    close: async () => {},
-  };
-  return { lines, log, conn, shaped, started };
+  let opened = 0;
+  const pool = new ConnectionPool(async () => {
+    opened++;
+    let reject: ((err: Error) => void) | undefined;
+    return {
+      interrupt: () => reject?.(new Error("INTERRUPT Error: Interrupted!")),
+      disconnectSync: () => {},
+      query: (sql: string) => {
+        started.push(sql);
+        if (sql === "hang") return new Promise((_, r) => (reject = r));
+        return Promise.resolve({ schema: { fields: [] }, toArray: () => [] });
+      },
+    } as unknown as DuckDBConnection;
+  }, size);
+  return { lines, log, pool, started, opened: () => opened };
 }
 
-test("a query that hangs is interrupted after the limit; the next one then runs", async () => {
-  const { lines, log, conn, shaped, started } = fake();
-  const q = timed(conn, shaped, "p", log, 50);
-  const hung = q.query("hang");
-  const next = q.query("select 1");
-  await Promise.resolve();
-  expect(started).toEqual(["hang"]);
-  await expect(hung).rejects.toThrow(
+test("a query that hangs is interrupted after the limit", async () => {
+  const { lines, log, pool } = fake();
+  const q = timed(pool, shape, "p", log, 50);
+  await expect(q.query("hang")).rejects.toThrow(
     "the query timed out after 0.05s and was cancelled",
   );
-  await next;
-  expect(started).toEqual(["hang", "select 1"]);
   expect(lines.map((l) => l.msg)).toEqual([
     "query started",
     "query timed out; interrupting",
     "query failed",
-    "query started",
-    "query finished",
   ]);
 });
 
-test("connections made for one conn share its queue", async () => {
-  const { log, conn, shaped, started } = fake();
-  const a = timed(conn, shaped, "a", log, 50);
-  const b = timed(conn, shaped, "b", log, 50);
-  const hung = a.query("hang").catch(() => {});
-  const next = b.query("select 1");
-  await Promise.resolve();
-  expect(started).toEqual(["hang"]);
-  await Promise.all([hung, next]);
+test("a hung query does not hold up another page's", async () => {
+  const { log, pool, started } = fake();
+  const hung = timed(pool, shape, "a", log, 1000).query("hang");
+  await timed(pool, shape, "b", log, 1000).query("select 1");
   expect(started).toEqual(["hang", "select 1"]);
+  await hung.catch(() => {});
+});
+
+test("past the pool size a query waits for a connection to come back", async () => {
+  const { log, pool, started, opened } = fake(1);
+  const hung = timed(pool, shape, "a", log, 50).query("hang");
+  const next = timed(pool, shape, "b", log, 50).query("select 1");
+  await Bun.sleep(10);
+  expect(started).toEqual(["hang"]);
+  await hung.catch(() => {});
+  await next;
+  expect(started).toEqual(["hang", "select 1"]);
+  expect(opened()).toBe(1);
 });
