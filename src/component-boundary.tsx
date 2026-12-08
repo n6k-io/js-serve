@@ -25,7 +25,7 @@ class ComponentBoundary extends Component<Props, { error?: Error }> {
   }
 }
 
-export function withBoundary<P extends object>(
+function withBoundary<P extends object>(
   name: string,
   Inner: ComponentType<P>,
 ): ComponentType<P> {

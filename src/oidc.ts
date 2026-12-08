@@ -35,7 +35,7 @@ type Pending = {
 };
 
 // Signs in with PKCE and stores the refresh token as the persistent n6k_refresh
-// secret `n6kd auth login` would; n6k_client refreshes from it.
+// secret `n6kd auth login` would; LoginTokens mints access tokens from it.
 export class OidcLogins {
   private readonly discovered = new Map<
     string,

@@ -47,7 +47,7 @@ export async function bounded<T>(
 }
 
 // The default database, in memory under this name so that `memory`, the usual n6kd catalog, is free as an alias.
-export const SCRATCH = "scratch";
+const SCRATCH = "scratch";
 export const RESERVED = new Set([SCRATCH, "system", "temp"]);
 
 export const ON_TEXT = "n6k_serve_on_text";

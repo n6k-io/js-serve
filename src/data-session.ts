@@ -4,9 +4,9 @@ import { csv, describeFunctions, describeTables } from "./data-describe";
 import { checkName, extensionUrl, type McpConfig } from "./mcp-config";
 import { messageOf, sql } from "./ssr-data";
 
-export { DataError, sessionData } from "./data-core";
+export { sessionData } from "./data-core";
 
-export const SQL_TIMEOUT_MS = 120_000;
+const SQL_TIMEOUT_MS = 120_000;
 
 function withRetryHint(err: unknown): unknown {
   if (err instanceof DataError && err.message.includes("timed out"))

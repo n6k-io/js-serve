@@ -12,9 +12,9 @@ import {
 // n6kd serves its catalogs' docs under this prefix (server.DocsURIPrefix).
 const DOCS_PREFIX = "n6k://docs/";
 
-export const docsUri = (catalog: string) =>
+const docsUri = (catalog: string) =>
   DOCS_PREFIX + encodeURIComponent(catalog);
-export const docsJsonUri = (catalog: string) =>
+const docsJsonUri = (catalog: string) =>
   `${docsUri(catalog)}?format=json`;
 
 // MCP over an n6k connection's text frames: sent with n6k_send_text, received by its on_text UDF.

@@ -14,7 +14,7 @@ import { SERVE_ROOT, SRC_DIR } from "../paths";
 import { entryUrl } from "../vite-plugin";
 import { panelHtml } from "./panel-html";
 
-export const PANEL_URI = "ui://n6k-serve/page";
+const PANEL_URI = "ui://n6k-serve/page";
 const PREAMBLE = path
   .relative(SERVE_ROOT, path.join(SRC_DIR, "mcp-app", "preamble.ts"))
   .split(path.sep)

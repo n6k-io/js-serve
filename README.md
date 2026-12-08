@@ -46,8 +46,8 @@ DuckDB secret `n6kd auth login` writes (`n6k_refresh`, named
 either is used by both, and n6k_client refreshes the token itself. A login
 stored while n6k-serve runs is picked up on the next connect that needs it.
 
-**Sign out** in the page menu, `n6k-serve logout` or `n6kd auth logout` drops
-the stored login; pages that need it show the sign-in page again.
+**Sign out** in the page menu drops every saved sign-in; `n6k-serve logout <url>`
+or `n6kd auth logout` drops one. Pages that need one show the sign-in page again.
 
 ```sh
 n6k-serve logout                      # list saved sign-ins

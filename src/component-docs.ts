@@ -48,7 +48,7 @@ export function searchComponents(query = ""): ComponentSummary[] {
   }));
 }
 
-export class UnknownComponentError extends Error {}
+class UnknownComponentError extends Error {}
 
 export function describeComponent(name: string): ComponentDoc {
   const found = ALL.find((d) => d.name === name);

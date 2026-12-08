@@ -2,7 +2,7 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import type { ConnectionLike } from "@n6k.io/db";
 import { brief, type Logger } from "./log";
 
-export const PAGE_QUERY_TIMEOUT_MS = 120_000;
+const PAGE_QUERY_TIMEOUT_MS = 120_000;
 
 let nextQuery = 0;
 const tails = new WeakMap<DuckDBConnection, Promise<unknown>>();

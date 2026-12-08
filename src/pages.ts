@@ -2,8 +2,8 @@ import path from "node:path";
 import { ALIAS, DataArgError, toWsUrl } from "./data-args";
 import { DEFAULT_LAYOUT } from "./paths";
 
-export type Gateway = { url: string; token: string; catalogs: string[] };
-export type App = {
+type Gateway = { url: string; token: string; catalogs: string[] };
+type App = {
   gateway: Gateway;
   layout: string;
   pages: Record<string, string>;

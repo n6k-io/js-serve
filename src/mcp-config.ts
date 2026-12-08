@@ -8,14 +8,14 @@ import {
   statSync,
 } from "node:fs";
 
-export type ServerEntry = { url: string };
-export type AliasEntry = { server: string; catalog: string };
+type ServerEntry = { url: string };
+type AliasEntry = { server: string; catalog: string };
 export type McpConfig = {
   servers: Record<string, ServerEntry>;
   aliases: Record<string, AliasEntry>;
 };
 
-export class ConfigError extends Error {}
+class ConfigError extends Error {}
 
 const NAME = /^[A-Za-z0-9_-]+$/;
 
@@ -98,12 +98,12 @@ export function parseConfig(text: string, file: string): McpConfig {
   return config;
 }
 
-export function loadConfig(file: string): McpConfig {
+function loadConfig(file: string): McpConfig {
   if (!existsSync(file)) return { servers: {}, aliases: {} };
   return parseConfig(readFileSync(file, "utf8"), file);
 }
 
-export async function saveConfig(
+async function saveConfig(
   file: string,
   config: McpConfig,
 ): Promise<void> {

@@ -42,7 +42,7 @@ export function shell(page: PageSource & { title: string }): string {
 </html>`;
 }
 
-export type Rendered = {
+type Rendered = {
   markup: string;
   css: string;
   state?: string;
@@ -104,7 +104,7 @@ function serialize(state: unknown): string | undefined {
   }
 }
 
-export async function renderPage(
+async function renderPage(
   vite: ViteDevServer,
   page: PageSource,
   search: string,
@@ -164,7 +164,7 @@ export async function renderPage(
   return { markup, css, state, ...countReads(client) };
 }
 
-export const CHECK_WAIT_MS = 1000;
+const CHECK_WAIT_MS = 1000;
 
 // What a render with CHECK_WAIT_MS of data shows is wrong with the page, one line each; empty when nothing is.
 export async function checkRender(

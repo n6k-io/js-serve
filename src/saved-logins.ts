@@ -9,7 +9,7 @@ export function scopeOf(url: string): string {
 }
 
 // `n6kd auth login` names: n6kd_login_ for refresh-token logins, n6kd_ for API keys.
-export function loginNames(scope: string): string[] {
+function loginNames(scope: string): string[] {
   const safe = scope.replaceAll(unsafe, "_");
   return [`n6kd_login_${safe}`, `n6kd_${safe}`];
 }

@@ -44,7 +44,7 @@ import {
 
 export type ServedPage = PageSource & { title: string };
 
-export type Resolved =
+type Resolved =
   | { kind: "page"; page: ServedPage; rest: string }
   | { kind: "redirect"; to: string }
   | { kind: "html"; body: string };

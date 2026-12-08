@@ -4,7 +4,7 @@ import { SavedLogins, scopeOf } from "./saved-logins";
 
 const MARGIN_MS = 60_000;
 
-// A stored login that the token endpoint refused; the user must sign in again.
+// A refresh of a stored login failed with an OidcError: refused, or an unusable reply.
 export class LoginRejected extends Error {}
 
 type Cached = { token: string; expiresAt: number };

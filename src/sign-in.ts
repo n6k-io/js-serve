@@ -17,7 +17,7 @@ export function loginPath(alias: string, page: string): string {
   return `${LOGIN_PREFIX}${encodeURIComponent(alias)}?page=${encodeURIComponent(page)}`;
 }
 
-export function issuerName(issuer: string): string {
+function issuerName(issuer: string): string {
   const url = new URL(issuer);
   return url.pathname.split("/").findLast(Boolean) ?? url.host;
 }

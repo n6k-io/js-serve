@@ -15,7 +15,7 @@ import { LoginRejected } from "./login-tokens";
 import { extensionUrl } from "./mcp-config";
 import { TextTransport } from "./remote-mcp";
 
-export { DataError, RESERVED, SCRATCH, type Created } from "./data-duckdb";
+export { DataError, RESERVED, type Created } from "./data-duckdb";
 import {
   UNAUTHORIZED,
   messageOf,

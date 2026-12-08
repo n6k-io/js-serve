@@ -14,7 +14,7 @@ function tagged(value: unknown): value is { [TAG]: string; v: unknown } {
   return typeof value === "object" && value !== null && TAG in value;
 }
 
-export function decodeValue(_key: string, value: unknown): unknown {
+function decodeValue(_key: string, value: unknown): unknown {
   if (!tagged(value)) return value;
   const v = String(value.v);
   if (value[TAG] === "bigint") return BigInt(v);

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 export const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const SERVE_ROOT = path.dirname(SRC_DIR);
 
-export function nodeModulesChain(fromDir: string): string[] {
+function nodeModulesChain(fromDir: string): string[] {
   const dirs: string[] = [];
   let dir = fromDir;
   for (;;) {
@@ -18,15 +18,7 @@ export function nodeModulesChain(fromDir: string): string[] {
   }
 }
 
-export function nearestNodeModules(fromDir: string): string | undefined {
-  return nodeModulesChain(fromDir)[0];
-}
-
 export const SERVE_NODE_MODULES = nodeModulesChain(SERVE_ROOT);
-
-export function servePackageDir(name: string): string {
-  return path.dirname(Bun.resolveSync(`${name}/package.json`, SRC_DIR));
-}
 
 type Env = Record<string, string | undefined>;
 

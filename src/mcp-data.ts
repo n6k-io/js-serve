@@ -119,7 +119,7 @@ export function registerData(
     "execute",
     {
       description:
-        "Run DuckDB SQL for its effect (CREATE, INSERT, UPDATE, DELETE). Returns the statement and the affected row count. Writes to attached tables go to the server, which refuses what its permissions deny; other objects are local, seen by pages too, and last until the page server restarts or reopens after a new login.",
+        "Run DuckDB SQL for its effect (CREATE, INSERT, UPDATE, DELETE). Returns the statement and the affected row count. Writes to attached tables go to the server, which refuses what its permissions deny; other objects are local, seen by pages too, and last until the page server stops.",
       inputSchema: SQL_INPUT,
     },
     async ({ sql, timeout_seconds }) =>

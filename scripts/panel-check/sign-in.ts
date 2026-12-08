@@ -1,6 +1,6 @@
 // End to end against a real OIDC data source, as Claude Desktop runs it: the
 // shared page server on 54761 (the registered redirect), the panel in a
-// second-origin sandbox, and the user's saved sign-in in the OS keychain.
+// second-origin sandbox, and the user's saved sign-in under the real HOME.
 // Shows data, signs out from the panel (no reload), signs in again through the
 // issuer's login form, and shows data again.
 // N6K_DATA=ws://host/ws N6K_QUERY="select …" N6K_EXPECT=text N6K_USER=… N6K_PASSWORD=… bun scripts/panel-check/sign-in.ts
@@ -101,7 +101,7 @@ async function logIn(link: string): Promise<string> {
   return `${done.status} ${/<h1>([^<]*)<\/h1>/.exec(await done.text())?.[1]}`;
 }
 
-// The real HOME: macOS finds the login keychain, which holds the saved sign-in, through it.
+// The real HOME: secretDir() finds the saved sign-ins through it.
 const home = os.homedir();
 let PAGE = "";
 const cacheDir = mkdtempSync(path.join(os.tmpdir(), "n6k-vite-cache-"));
