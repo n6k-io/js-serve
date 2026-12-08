@@ -23,10 +23,10 @@ export type LockInfo = {
   layout?: string;
 };
 
-export function readLock(): LockInfo | undefined {
+export function readLock(file = LOCK): LockInfo | undefined {
   let text: string;
   try {
-    text = readFileSync(LOCK, "utf8");
+    text = readFileSync(file, "utf8");
   } catch (err) {
     if (codeOf(err) === "ENOENT") return undefined;
     throw err;

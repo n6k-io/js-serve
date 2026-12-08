@@ -1,17 +1,17 @@
 import { rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "./data-routes";
-import { sessionData } from "./data-core";
+import { DataCore, sessionData } from "./data-core";
 import { DataSession } from "./data-session";
-import { DEFAULT_LAYOUT, mcpConfigFile, mcpPagesDir } from "./paths";
+import { DEFAULT_LAYOUT } from "./paths";
 import { PageStore } from "./page-store";
 import { nativeOrReason } from "./native";
 import { OidcLogins } from "./oidc";
-import { SERVER_LOG, openLog } from "./log";
+import { openLog, stderrLog } from "./log";
 import { LoginTokens } from "./login-tokens";
 import { scopeOf } from "./saved-logins";
 import { SavedLogins } from "./saved-logins";
-import { CONTROL_PREFIX, LOCK, PING_MS, readLock } from "./page-lock";
+import { CONTROL_PREFIX, PING_MS, readLock } from "./page-lock";
 import { readBody } from "./query-route";
 import { CALLBACK_PATH } from "./sign-in";
 import {
@@ -36,42 +36,65 @@ function random(): string {
   );
 }
 
-// The one HTTP server shared by every `n6k-serve mcp` process; they find it through LOCK.
-// Resolves once it has shut down: on a signal, or with exitWhenIdle when no connections are left for the grace period.
+export type PagesOptions = ServeOptions & {
+  // Log file; stderr without one.
+  logFile?: string;
+  // Where mcp processes find this server; needs control.
+  lock?: string;
+  // The /_n6k/control/* API mcp processes use.
+  serveControl: boolean;
+  withViewKey: boolean;
+  // Exit once no control connection has been held for the grace period.
+  exitWhenIdle: boolean;
+};
+
+// The pages in options.pagesDir. Resolves once it has shut down: on a signal,
+// or with exitWhenIdle when no control connections are left for the grace period.
 export async function runPageServer(
-  options: ServeOptions,
+  options: PagesOptions,
   version: string,
-  exitWhenIdle: boolean,
 ): Promise<void> {
-  const token = random();
-  const viewKey = random();
+  const token = options.serveControl ? random() : undefined;
+  const viewKey = options.withViewKey ? random() : undefined;
   const grace = Number(process.env.N6K_UI_GRACE_MS ?? 30_000);
   let connections = 0;
   let timer: Timer | undefined;
-  const log = openLog(SERVER_LOG, "pages");
+  const log =
+    options.logFile === undefined
+      ? stderrLog("pages")
+      : openLog(options.logFile, "pages");
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
   const tokens = new LoginTokens(saved, log);
-  const session = new DataSession(
-    options.config ?? mcpConfigFile(),
-    nativeOrReason(log),
-    log,
-    {
-      token: (url) => tokens.token(url),
-      forget: (url) => tokens.forget(url),
-      logout: async (url) => {
-        tokens.forget(url);
-        return saved.remove(scopeOf(url));
-      },
-      signInLink: async (url) =>
-        (await logins.status(url))
-          ? logins.start(url, redirectUri())
-          : undefined,
+  const hooks = {
+    token: (url: string) => tokens.token(url),
+    forget: (url: string) => tokens.forget(url),
+    logout: async (url: string) => {
+      tokens.forget(url);
+      return saved.remove(scopeOf(url));
     },
-    version,
-  );
+    signInLink: async (url: string) =>
+      (await logins.status(url)) ? logins.start(url, redirectUri()) : undefined,
+  };
+  // Without a config, pages have no data sources and the data tools are not served.
+  const session =
+    options.config === undefined
+      ? new DataCore(
+          () => ({ servers: {}, aliases: {} }),
+          nativeOrReason(log),
+          log,
+          hooks,
+          version,
+        )
+      : new DataSession(
+          options.config,
+          nativeOrReason(log),
+          log,
+          hooks,
+          version,
+        );
   const site = new PageStore(
-    options.pagesDir ?? mcpPagesDir(),
+    options.pagesDir ?? "pages",
     options.layout ?? DEFAULT_LAYOUT,
     (key) => reloadPage(server, key),
     () => session.sources(),
@@ -128,7 +151,11 @@ export async function runPageServer(
     }
   };
 
-  const dataRoute = dataRoutes(session, reloadAll, log);
+  const dataRoute =
+    session instanceof DataSession
+      ? dataRoutes(session, reloadAll, log)
+      : async (_route: string, _req: IncomingMessage, res: ServerResponse) =>
+          send(res, 404, "no data config: start pages with --config");
 
   const pages = () =>
     JSON.stringify(
@@ -203,9 +230,8 @@ export async function runPageServer(
 
   const server = await startServer(site, {
     ...options,
-    origins: ["*"],
     viewKey,
-    control,
+    ...(options.serveControl && { control }),
     data: sessionData(session),
     signIn: (url) => logins.status(url),
     log,
@@ -217,28 +243,31 @@ export async function runPageServer(
     logout: () => logins.logout(),
     callback: (params) => logins.callback(params),
   });
-  writeFileSync(
-    LOCK,
-    JSON.stringify({
-      pid: process.pid,
-      port: server.port,
-      url: server.url,
-      token,
-      viewKey,
-      version,
-      started: Date.now(),
-      config: session.file,
-      pagesDir: site.dir,
-      layout: options.layout ?? DEFAULT_LAYOUT,
-    }),
-  );
-  console.error(`n6k-serve page server ${server.url}`);
-  log.info({ url: server.url, config: session.file, version }, "started");
+  const { lock } = options;
+  if (lock !== undefined)
+    writeFileSync(
+      lock,
+      JSON.stringify({
+        pid: process.pid,
+        port: server.port,
+        url: server.url,
+        token,
+        viewKey,
+        version,
+        started: Date.now(),
+        config: options.config,
+        pagesDir: site.dir,
+        layout: options.layout ?? DEFAULT_LAYOUT,
+      }),
+    );
+  console.error(`n6k-serve pages ${server.url} (${site.dir})`);
+  log.info({ url: server.url, config: options.config, version }, "started");
 
   const stopped = Promise.withResolvers<void>();
   const shutdown = async () => {
     clearTimeout(timer);
-    if (readLock()?.pid === process.pid) rmSync(LOCK, { force: true });
+    if (lock !== undefined && readLock(lock)?.pid === process.pid)
+      rmSync(lock, { force: true });
     site.close();
     await server.stop();
     log.info("stopped");
@@ -246,7 +275,7 @@ export async function runPageServer(
   };
   const idle = () => {
     clearTimeout(timer);
-    if (exitWhenIdle && connections === 0)
+    if (options.exitWhenIdle && connections === 0)
       timer = setTimeout(() => void shutdown(), grace);
   };
   process.on("SIGTERM", () => void shutdown());

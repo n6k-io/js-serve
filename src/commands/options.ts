@@ -1,5 +1,5 @@
 import path from "node:path";
-import { Option, type Command } from "commander";
+import type { Command } from "commander";
 import type { ServeOptions } from "../server";
 
 // Thrown for bad input; cli.ts prints the message and exits 1.
@@ -36,7 +36,10 @@ const PAGE_SERVER: ServeOptions = {
   origins: [],
 };
 
-const collect = (value: string, acc: string[]): string[] => [...acc, value];
+export const collect = (value: string, acc: string[]): string[] => [
+  ...acc,
+  value,
+];
 
 export function withServerFlags(cmd: Command): Command {
   return cmd
@@ -69,10 +72,6 @@ export function withPageServerFlags(cmd: Command): Command {
       "layout component for every page, imported like a JS import",
     );
 }
-
-// Set by an mcp process that spawns the page server; one started by hand runs until killed.
-export const exitWhenIdle = () =>
-  new Option("--exit-when-idle").default(false).hideHelp();
 
 function resolveLayout(spec: string): string {
   try {

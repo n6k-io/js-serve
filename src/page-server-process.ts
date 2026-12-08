@@ -45,7 +45,7 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
     [
       CLI,
       "pages",
-      "--exit-when-idle",
+      "--mcp",
       "--port",
       String(options.port),
       "--host",
