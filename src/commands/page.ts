@@ -14,7 +14,6 @@ import { SavedLogins, scopeOf } from "../saved-logins";
 import { CALLBACK_PATH } from "../sign-in";
 import { nativeOrReason } from "../native";
 import {
-  reloadPage,
   startServer,
   type ServeOptions,
   type ServedPage,
@@ -170,7 +169,7 @@ async function servePage(
       data = nextData;
       const dataChanged = JSON.stringify(next) !== JSON.stringify(sources);
       sources = next;
-      reloadPage(server, "");
+      server.reload("");
       if (dataChanged)
         console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
     } catch (err) {

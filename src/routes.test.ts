@@ -7,6 +7,7 @@ import type { Subprocess } from "bun";
 import { ROOT, TEST_AUTH } from "./auth-kit";
 import { homeEnv, listening, tempHome } from "./mcp-harness";
 import { CONTROL_PREFIX } from "./page-lock";
+import { RELOAD_EVENT } from "./request";
 import {
   startServer,
   type ServeOptions,
@@ -209,15 +210,17 @@ const ROUTES: [string, RequestInit, number][] = [
   ["_n6k/status/p", {}, 200],
   ["_n6k/sign-in/p", {}, 200],
   ["_n6k/source/p", {}, 200],
+  ["_n6k/events/p", {}, 200],
+  ["_n6k/css/p", {}, 200],
   ["_n6k/login/a?page=p", {}, 303],
   ["_n6k/logout", { method: "POST" }, 200],
 ];
 
 const status = (route: string, init: RequestInit) =>
-  fetch(server.url + route, { redirect: "manual", ...init }).then((r) => [
-    route,
-    r.status,
-  ]);
+  fetch(server.url + route, { redirect: "manual", ...init }).then(async (r) => {
+    await r.body?.cancel();
+    return [route, r.status];
+  });
 
 test("routes that carry the user's data refuse a request without a token", async () => {
   for (const [route, init, ok] of ROUTES) {
@@ -245,6 +248,16 @@ test("a page token opens only its own page", async () => {
     "_n6k/status/p",
     403,
   ]);
+});
+
+test("a page's event stream carries a reload of that page", async () => {
+  const res = await fetch(`${server.url}_n6k/events/p`, { headers: ROOT });
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  server.reload("p");
+  const { value } = await reader.read();
+  expect(value).toBe(`event: ${RELOAD_EVENT}\ndata: \n\n`);
+  await reader.cancel();
 });
 
 test("the sign-in callback and Vite's modules answer without a token", async () => {

@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer, type Plugin, type ViteDevServer } from "vite";
 import {
@@ -7,7 +6,8 @@ import {
   serveFont,
   serveSource,
 } from "./files-route";
-import { invalidateCss } from "./css";
+import { invalidateCss, realPath } from "./css";
+import { PageEvents, serveCss } from "./events-route";
 import { ANY_PAGE, type Auth } from "./auth";
 import type { Logger } from "./log";
 import type { LoginStatus } from "./oidc";
@@ -35,10 +35,8 @@ import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
 import { NO_DATA, type ServerData } from "./server-data";
 import { stderrLogger } from "./vite-log";
-import { RELOAD_EVENT } from "./request";
+import { CSS_PREFIX, EVENTS_PREFIX } from "./request";
 import {
-  cssId,
-  entryId,
   N6K_OPTIMIZE_DEPS,
   N6K_RESOLVE,
   n6kServePlugins,
@@ -97,6 +95,8 @@ export type Server = {
   url: string;
   port: number;
   vite: ViteDevServer;
+  // Invalidates the page's CSS and tells its open views to reload.
+  reload: (key: string) => void;
   check: (page: ServedPage, waitMs?: number) => Promise<RenderCheck>;
   stop: () => Promise<void>;
 };
@@ -111,9 +111,11 @@ export function send(
   res.end(body);
 }
 
-// Vite's own modules and static files; logging them would bury page and query requests.
+// Vite's own modules, static files and page reload/CSS fetches; logging them would bury page and query requests.
 const isAsset = (pathname: string) =>
   pathname.startsWith("/@") ||
+  pathname.startsWith(EVENTS_PREFIX) ||
+  pathname.startsWith(CSS_PREFIX) ||
   pathname.startsWith("/node_modules/") ||
   /\.[a-z0-9]+$/i.test(pathname);
 
@@ -139,7 +141,32 @@ function logRequest(
   });
 }
 
-function routes(site: Site, options: Serving, data: ServerData): Plugin {
+function routes(
+  site: Site,
+  options: Serving,
+  data: ServerData,
+  events: PageEvents,
+): Plugin {
+  // Routes that take the page key after their prefix.
+  const keyed: [
+    string,
+    (
+      res: ServerResponse,
+      key: string,
+      refused: Refused,
+    ) => Promise<void> | void,
+  ][] = [
+    [
+      PAGE_PREFIX,
+      (res, key, refused) => servePageData(site, res, key, refused),
+    ],
+    [EVENTS_PREFIX, (res, key, refused) => events.serve(res, key, refused)],
+    [CSS_PREFIX, (res, key, refused) => serveCss(site, res, key, refused)],
+    [
+      SOURCE_PREFIX,
+      (res, key, refused) => serveSource(site, res, key, refused),
+    ],
+  ];
   const handle = async (
     vite: ViteDevServer,
     req: IncomingMessage,
@@ -160,24 +187,12 @@ function routes(site: Site, options: Serving, data: ServerData): Plugin {
     if (pathname === CALLBACK_PATH) return serveCallback(options, res, url);
     if (pathname === LOGOUT_PATH)
       return serveLogout(options, req, res, () => check(ANY_PAGE));
-    if (pathname.startsWith(PAGE_PREFIX))
-      return servePageData(
-        site,
-        res,
-        pathname.slice(PAGE_PREFIX.length),
-        check,
-      );
+    const route = keyed.find(([prefix]) => pathname.startsWith(prefix));
+    if (route) return route[1](res, pathname.slice(route[0].length), check);
     if (pathname.startsWith(SIGN_IN_PREFIX))
       return serveSignIns(site, options, res, pathname, check);
     if (pathname.startsWith(STATUS_PREFIX))
       return serveStatus(site, options, data, res, pathname, check);
-    if (pathname.startsWith(SOURCE_PREFIX))
-      return serveSource(
-        site,
-        res,
-        pathname.slice(SOURCE_PREFIX.length),
-        check,
-      );
     if (pathname.startsWith(QUERY_PREFIX))
       return serveQuery(
         site,
@@ -209,6 +224,7 @@ export async function startServer(
   options: Serving,
 ): Promise<Server> {
   const data = options.data ?? NO_DATA;
+  const events = new PageEvents(site);
   const vite = await createServer({
     root: SERVE_ROOT,
     cacheDir: process.env.N6K_VITE_CACHE_DIR,
@@ -218,7 +234,10 @@ export async function startServer(
     appType: "custom",
     clearScreen: false,
     customLogger: stderrLogger("info"),
-    plugins: [routes(site, options, data), ...n6kServePlugins(site.page)],
+    plugins: [
+      routes(site, options, data, events),
+      ...n6kServePlugins(site.page, (file) => events.cssChanged(file)),
+    ],
     resolve: N6K_RESOLVE,
     optimizeDeps: N6K_OPTIMIZE_DEPS,
     server: {
@@ -244,29 +263,22 @@ export async function startServer(
     url,
     port,
     vite,
+    reload: (key) => {
+      const page = site.page(key);
+      if (page) invalidateCss(realPath(page.file));
+      events.reload(key);
+    },
     check: (page, waitMs) => checkRender(vite, page, data, waitMs),
     stop: async () => {
+      events.close();
       data.stop();
       await vite.close();
     },
   };
 }
 
-function invalidate(server: Server, key: string): void {
-  const { moduleGraph } = server.vite.environments.client;
-  for (const id of [entryId(key), cssId(key)]) {
-    const mod = moduleGraph.getModuleById(id);
-    if (mod) moduleGraph.invalidateModule(mod);
-  }
-}
-
-export function reloadPage(server: Server, key: string): void {
-  invalidate(server, key);
-  server.vite.environments.client.hot.send(RELOAD_EVENT, key);
-}
-
 // The page's CSS is built from its file, which may have just been written,
 // ahead of the watcher event that would invalidate it.
 export function invalidatePageCss(page: ServedPage): void {
-  invalidateCss(realpathSync(page.file));
+  invalidateCss(realPath(page.file));
 }

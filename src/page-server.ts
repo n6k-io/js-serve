@@ -24,7 +24,6 @@ import { MAX_CHECK_MS } from "./render-report";
 import { AUTH_PREFIX, CALLBACK_PATH } from "./sign-in";
 import {
   invalidatePageCss,
-  reloadPage,
   send,
   startServer,
   type ServeOptions,
@@ -99,11 +98,11 @@ export async function runPageServer(
   const site = new PageStore(
     options.pagesDir ?? "pages",
     DEFAULT_LAYOUT,
-    (key) => reloadPage(server, key),
+    (key) => server.reload(key),
     () => session.sources(),
   );
   const reloadAll = () => {
-    for (const key of site.list()) reloadPage(server, key);
+    for (const key of site.list()) server.reload(key);
   };
   const redirectUri = () => new URL(CALLBACK_PATH, server.url).href;
   // Opens the page in a browser: the token is traded for a session there.
