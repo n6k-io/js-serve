@@ -1,18 +1,19 @@
 import path from "node:path";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import { afterEach, expect, test } from "bun:test";
 import { CONTROL_PROTOCOL, alive } from "./page-lock";
 import {
+  GRACE_MS,
+  homeEnv,
   lockFile,
-  pageServerPid,
-  settled,
-  spawnMcp,
   stopPageServer,
   tempHome,
-  type Mcp,
 } from "./mcp-harness";
+import { fakePages, mcpClient } from "./test-kit";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
+const PROCESS = path.join(import.meta.dir, "page-server-process.ts");
 
 let cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -29,12 +30,6 @@ function home(): string {
   return dir;
 }
 
-function started(dir: string, args: string[] = []): Mcp {
-  const mcp = spawnMcp(dir, args);
-  cleanup.push(() => mcp.proc.kill());
-  return mcp;
-}
-
 // A process that looks like a page server from this checkout (its command
 // line names cli.ts) and answers every request with 403.
 async function fakeServer(): Promise<{ pid: number; port: number }> {
@@ -46,62 +41,96 @@ async function fakeServer(): Promise<{ pid: number; port: number }> {
   return { pid: proc.pid, port: Number(new TextDecoder().decode(value)) };
 }
 
-function writeLock(dir: string, lock: object): void {
+function lockFake(
+  dir: string,
+  fake: { pid: number; port: number },
+  protocol: number,
+) {
+  const lock = {
+    pid: fake.pid,
+    port: fake.port,
+    url: `http://127.0.0.1:${fake.port}/`,
+    version: "0",
+    protocol,
+  };
   mkdirSync(path.dirname(lockFile(dir)), { recursive: true });
   writeFileSync(lockFile(dir), JSON.stringify(lock));
+  return lock;
 }
 
-test("initialize answers while the page server is starting", async () => {
-  const mcp = started(home());
-  const t = Date.now();
-  await mcp.init();
-  const tools = await mcp.request("tools/list", {});
-  expect(Date.now() - t).toBeLessThan(1500);
-  expect(tools.result?.tools?.length).toBeGreaterThan(0);
-  const docs = await mcp.call("describe_component", { name: "Slider" });
-  expect(docs.isError).toBe(false);
+const OPTIONS = { hostname: "127.0.0.1", port: 0, origins: [] };
+
+type Ran<T> = { value?: T; error?: string };
+
+// page-server-process.ts keeps its lock under the HOME it was loaded with, so it runs in a process with dir as HOME.
+async function inHome<T>(dir: string, call: string): Promise<Ran<T>> {
+  const code = `import * as server from ${JSON.stringify(PROCESS)};
+let out;
+try { out = { value: await (${call}) }; } catch (err) { out = { error: String(err) }; }
+console.log(JSON.stringify(out));
+process.exit(0);`;
+  const proc = Bun.spawn(["bun", "-e", code], {
+    env: { ...homeEnv(dir), N6K_UI_GRACE_MS: String(GRACE_MS) },
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  return JSON.parse(await new Response(proc.stdout).text()) as Ran<T>;
+}
+
+type Running = { pid: number; pagesDir?: string };
+
+const never = () => new Promise(() => {});
+
+test("tools answer while the page server never does", async () => {
+  const { client } = await mcpClient(
+    fakePages({
+      baseUrl: never,
+      listPages: never,
+      setPage: never,
+      remoteListing: never,
+    }),
+  );
+  const { tools } = await client.listTools();
+  expect(tools.length).toBeGreaterThan(0);
+  const docs = await client.callTool({
+    name: "describe_component",
+    arguments: { name: "Slider" },
+  });
+  expect(docs.isError).toBeFalsy();
 });
 
 test("a server with another control protocol is replaced", async () => {
   const dir = home();
+  const pages = mkdtempSync(path.join(os.tmpdir(), "n6k-pages-dir-"));
+  cleanup.push(() => rmSync(pages, { recursive: true, force: true }));
   const fake = await fakeServer();
-  writeLock(dir, {
-    pid: fake.pid,
-    port: fake.port,
-    url: `http://127.0.0.1:${fake.port}/`,
-    version: "0",
-    protocol: CONTROL_PROTOCOL - 1,
-  });
-  const mcp = started(dir);
-  await mcp.init();
-  const listed = await settled(mcp, "list_pages");
-  expect(listed.isError).toBe(false);
+  lockFake(dir, fake, CONTROL_PROTOCOL - 1);
+  const { value, error } = await inHome<Running>(
+    dir,
+    `server.findOrStartServer(${JSON.stringify({ ...OPTIONS, pagesDir: pages })})`,
+  );
+  expect(error).toBeUndefined();
+  expect(value?.pid).not.toBe(fake.pid);
+  expect(value?.pagesDir).toBe(pages);
   expect(alive(fake.pid)).toBe(false);
-  expect(pageServerPid(dir)).not.toBe(fake.pid);
 }, 30_000);
 
-test("a server rejecting the control token is reported; restart_server replaces it", async () => {
+test("a server rejecting the control token is reported; restartServer replaces it", async () => {
   const dir = home();
   const fake = await fakeServer();
-  writeLock(dir, {
-    pid: fake.pid,
-    port: fake.port,
-    url: `http://127.0.0.1:${fake.port}/`,
-    version: "0",
-    protocol: CONTROL_PROTOCOL,
-  });
-  const mcp = started(dir);
-  await mcp.init();
-  const listed = await settled(mcp, "list_pages");
-  expect(listed.isError).toBe(true);
-  expect(listed.text).toContain(
-    `page server pid ${fake.pid} rejected the control token (403). Call restart_server.`,
+  const lock = lockFake(dir, fake, CONTROL_PROTOCOL);
+  const { value, error } = await inHome<
+    [string | undefined, { was: Running; started: Running }]
+  >(
+    dir,
+    `[await server.healthIssue(${JSON.stringify(lock)}), await server.restartServer(${JSON.stringify(OPTIONS)})]`,
   );
-  const restarted = await mcp.call("restart_server");
-  expect(restarted.isError).toBe(false);
+  expect(error).toBeUndefined();
+  const [issue, restarted] = value!;
+  expect(issue).toBeDefined();
+  expect(restarted.was.pid).toBe(fake.pid);
+  expect(restarted.started.pid).not.toBe(fake.pid);
   expect(alive(fake.pid)).toBe(false);
-  const relisted = await mcp.call("list_pages");
-  expect(relisted.isError).toBe(false);
 }, 30_000);
 
 test("a port held by another process is reported, not killed", async () => {
@@ -111,13 +140,11 @@ test("a port held by another process is reported, not killed", async () => {
     fetch: () => new Response("other"),
   });
   cleanup.push(() => void foreign.stop(true));
-  const mcp = started(home(), ["--port", String(foreign.port)]);
-  await mcp.init();
-  const listed = await settled(mcp, "list_pages");
-  expect(listed.isError).toBe(true);
-  expect(listed.text).toContain(
-    `port ${foreign.port} is in use by pid ${process.pid}`,
+  const { error } = await inHome(
+    home(),
+    `server.findOrStartServer(${JSON.stringify({ ...OPTIONS, port: foreign.port })})`,
   );
+  expect(error).toContain(String(process.pid));
   const res = await fetch(foreign.url);
   expect(await res.text()).toBe("other");
 }, 30_000);

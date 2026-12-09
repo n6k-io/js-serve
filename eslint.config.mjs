@@ -39,7 +39,7 @@ export default [
     },
   },
   {
-    files: ["**/*.test.ts", "**/*.test.tsx"],
+    files: ["**/*.test.ts", "**/*.test.tsx", "src/test-kit.ts"],
     rules: {
       // Tests often need structural stubs / narrowing casts; assertions are
       // acceptable here.

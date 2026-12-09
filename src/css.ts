@@ -6,7 +6,7 @@ import { codeOf } from "./errors";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
 // Vite reports watcher events against real paths.
-function realPath(file: string): string {
+export function realPath(file: string): string {
   try {
     return realpathSync(file);
   } catch (err) {

@@ -1,81 +1,26 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import type { Subprocess } from "bun";
 import { rmSync } from "node:fs";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { pino } from "pino";
-import { createMcp } from "../mcp";
 import {
+  listening,
   setReply,
+  settled,
   spawnMcp,
   stopPageServer,
   tempHome,
   type Mcp,
   tokenHeader,
 } from "../mcp-harness";
-import type { PageServerClient } from "../page-server-client";
 import { QUERY_PREFIX, httpConnection } from "../query-wire";
+import { FAKE_BASE as BASE, MCP_APPS, fakePages, mcpClient } from "../test-kit";
 
-const MCP_APPS = {
-  extensions: {
-    "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
-  },
-};
 const PANEL_URI = "ui://n6k-serve/page";
 const ORIGIN = { Origin: "https://abc.claudemcpcontent.com" };
-const BASE = "http://127.0.0.1:4321/";
 const N6KD = Bun.which("n6kd");
 const PORT = 20_000 + Math.floor(Math.random() * 20_000);
 
-function fakePages(): PageServerClient {
-  const stored = new Set<string>();
-  const fake = {
-    baseUrl: async () => BASE,
-    pageToken: (page: string) => `tok-${page}`,
-    listPages: async () =>
-      [...stored].map((page) => ({
-        page,
-        title: page,
-        url: `${BASE}${page}/`,
-      })),
-    setPage: async (page: string) => {
-      stored.add(page);
-      return {
-        url: `${BASE}${page}/?token=tok-${page}`,
-        check: {
-          sources: [],
-          errors: [],
-          queryErrors: [],
-          pending: [],
-          hasData: false,
-          waitMs: 0,
-        },
-      };
-    },
-    remoteListing: async () => ({
-      tools: [],
-      prompts: [],
-      resources: [],
-      errors: {},
-    }),
-  };
-  return fake as unknown as PageServerClient;
-}
-
-async function connect(app: boolean | undefined, capabilities: object) {
-  const { mcp } = createMcp(fakePages(), "0", pino({ enabled: false }), app);
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  const client = new Client(
-    { name: "test", version: "0" },
-    { capabilities: capabilities as never },
-  );
-  const notifications: string[] = [];
-  client.fallbackNotificationHandler = async (n) => {
-    notifications.push(n.method);
-  };
-  await mcp.connect(serverSide);
-  await client.connect(clientSide);
-  return { client, notifications };
-}
+const connect = (app: boolean | undefined, capabilities: object) =>
+  mcpClient(fakePages(), { app, capabilities });
 
 for (const app of [undefined, true, false]) {
   for (const capabilities of [MCP_APPS, {}]) {
@@ -173,6 +118,7 @@ function started(): Mcp {
 test("panel modules load cross-origin from the real page server", async () => {
   const mcp = started();
   await mcp.init(MCP_APPS);
+  await settled(mcp, "list_pages");
   const reply = await mcp.request("tools/call", {
     name: "set_page",
     arguments: { mdx: "# hello panel\n" },
@@ -199,15 +145,7 @@ beforeAll(async () => {
     ],
     { stdout: "ignore", stderr: "ignore" },
   );
-  for (let i = 0; i < 100; i++) {
-    const up = await fetch(`http://127.0.0.1:${PORT}/`).then(
-      () => true,
-      () => false,
-    );
-    if (up) return;
-    await Bun.sleep(100);
-  }
-  throw new Error(`n6kd not listening on ${PORT}`);
+  await listening(`http://127.0.0.1:${PORT}/`);
 }, 30_000);
 
 afterAll(() => gateway?.kill());
@@ -217,7 +155,7 @@ test.skipIf(!N6KD)(
   async () => {
     const mcp = started();
     await mcp.init(MCP_APPS);
-    await mcp.call("add_server", {
+    await settled(mcp, "add_server", {
       name: "gw",
       url: `ws://127.0.0.1:${PORT}/ws`,
     });

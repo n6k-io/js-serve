@@ -2,9 +2,7 @@ import path from "node:path";
 import type { Plugin, PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import { MDX_PAGE } from "@n6k.io/build/pipeline";
-import { SSR_STYLE_ATTR } from "./request";
-
-import { cssReads, invalidateCss, pageCss } from "./css";
+import { invalidateCss } from "./css";
 import { SERVE_ROOT, SRC_DIR } from "./paths";
 
 export type DataSources = {
@@ -28,23 +26,9 @@ export type PageSource = {
 };
 
 const ENTRY = "\0n6k-entry:";
-const CSS = "\0n6k-css:";
-const CSS_IMPORT = "virtual:n6k-css:";
-
-export function entryId(key: string): string {
-  return ENTRY + encodeURIComponent(key);
-}
-
-export function cssId(key: string): string {
-  return `${CSS + encodeURIComponent(key)}.css`;
-}
 
 export function entryUrl(key: string): string {
-  return `/@id/${entryId(key).replace("\0", "__x00__")}`;
-}
-
-function keyOf(id: string, prefix: string): string {
-  return decodeURIComponent(id.slice(prefix.length).replace(/\.css$/, ""));
+  return `/@id/${(ENTRY + encodeURIComponent(key)).replace("\0", "__x00__")}`;
 }
 
 // Carries no page content: the page itself is gated data (PAGE_PREFIX) and
@@ -52,9 +36,7 @@ function keyOf(id: string, prefix: string): string {
 function entryModule(page: PageSource): string {
   return `import Layout from ${JSON.stringify(page.layout)};
 import { mount } from ${JSON.stringify(path.join(SRC_DIR, "page-client.tsx"))};
-import ${JSON.stringify(`${CSS_IMPORT}${encodeURIComponent(page.key)}.css`)};
-document.querySelector(${JSON.stringify(`style[${SSR_STYLE_ATTR}]`)})?.remove();
-void mount(${JSON.stringify(page.key)}, Layout, import.meta.hot);
+void mount(${JSON.stringify(page.key)}, Layout);
 `;
 }
 
@@ -79,40 +61,27 @@ function resolveFallback(): Plugin {
   };
 }
 
-function pages(page: (key: string) => PageSource | undefined): Plugin {
-  const find = (key: string): PageSource => {
-    const found = page(key);
-    if (!found) throw new Error(`no page ${JSON.stringify(key)}`);
-    return found;
-  };
+// cssChanged gets each changed file after its CSS is invalidated.
+function pages(
+  page: (key: string) => PageSource | undefined,
+  cssChanged: (file: string) => void,
+): Plugin {
   return {
     name: "n6k-pages",
     resolveId(source) {
       if (source.startsWith(ENTRY)) return source;
-      if (source.startsWith(CSS_IMPORT))
-        return CSS + source.slice(CSS_IMPORT.length);
     },
     load(id) {
-      if (id.startsWith(ENTRY)) return entryModule(find(keyOf(id, ENTRY)));
-      if (id.startsWith(CSS)) {
-        const { file, layout } = find(keyOf(id, CSS));
-        return pageCss(file, layout);
-      }
+      if (!id.startsWith(ENTRY)) return;
+      const key = decodeURIComponent(id.slice(ENTRY.length));
+      const found = page(key);
+      if (!found) throw new Error(`no page ${JSON.stringify(key)}`);
+      return entryModule(found);
     },
-    hotUpdate({ file, modules }) {
-      invalidateCss(file);
+    hotUpdate({ file }) {
       if (this.environment.name !== "client") return;
-      const graph = this.environment.moduleGraph;
-      const css = [...graph.idToModuleMap.values()].filter((mod) => {
-        if (!mod.id?.startsWith(CSS)) return false;
-        const source = page(keyOf(mod.id, CSS));
-        return (
-          source !== undefined && cssReads(source.file, source.layout, file)
-        );
-      });
-      if (css.length === 0) return;
-      for (const mod of css) graph.invalidateModule(mod);
-      return [...modules, ...css];
+      invalidateCss(file);
+      cssChanged(file);
     },
   };
 }
@@ -140,6 +109,7 @@ export const N6K_OPTIMIZE_DEPS = {
 
 export function n6kServePlugins(
   page: (key: string) => PageSource | undefined,
+  cssChanged: (file: string) => void,
 ): PluginOption[] {
-  return [resolveFallback(), pages(page), react()];
+  return [resolveFallback(), pages(page, cssChanged), react()];
 }

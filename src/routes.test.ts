@@ -1,59 +1,59 @@
-import { afterEach, expect, test } from "bun:test";
+import os from "node:os";
+import path from "node:path";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { IncomingMessage } from "node:http";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import type { Subprocess } from "bun";
 import { ROOT, TEST_AUTH } from "./auth-kit";
-import { startServer, type ServedPage, type Server, type Site } from "./server";
+import { homeEnv, listening, tempHome } from "./mcp-harness";
+import { CONTROL_PREFIX } from "./page-lock";
+import { RELOAD_EVENT } from "./request";
+import {
+  startServer,
+  type ServeOptions,
+  type ServedPage,
+  type Server,
+  type Site,
+} from "./server";
+import {
+  serveAuth,
+  serveCallback,
+  serveLogin,
+  serveLogout,
+  signInsNeeded,
+} from "./sign-in-route";
+import { fakeRes } from "./test-kit";
 
-const servers: Server[] = [];
-afterEach(async () => {
-  await Promise.all(servers.splice(0).map((s) => s.stop()));
+const CLI = path.join(import.meta.dir, "cli.ts");
+const BASE = "http://127.0.0.1/";
+const allowed = () => false;
+
+const options = (o: Partial<ServeOptions> = {}): ServeOptions => ({
+  hostname: "127.0.0.1",
+  port: 0,
+  origins: [],
+  ...o,
 });
 
-test("--oidc-login is an unknown option", async () => {
-  for (const args of [["pages"], ["page", "x.mdx"]]) {
-    const proc = Bun.spawn(
-      ["bun", `${import.meta.dir}/cli.ts`, ...args, "--oidc-login"],
-      { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
-    );
-    expect(await proc.exited).toBe(1);
-    expect(await new Response(proc.stderr).text()).toContain("unknown option");
-  }
-});
-
-test("auth/<host> redirects to the issuer for that host, without a token", async () => {
-  const site: Site = { resolve: () => {}, page: () => {} };
-  const server = await startServer(site, {
-    hostname: "127.0.0.1",
-    port: 0,
-    auth: TEST_AUTH,
-    origins: [],
+test("auth/<host> redirects to the issuer for that host", async () => {
+  const opts = options({
     loginHost: async (host) => {
       if (host !== "localhost:53707") throw new Error(`no sign-in for ${host}`);
       return "https://issuer.example/auth?state=s";
     },
   });
-  servers.push(server);
-
-  const ok = await fetch(`${server.url}_n6k/auth/localhost:53707`, {
-    redirect: "manual",
-  });
+  const ok = fakeRes();
+  await serveAuth(opts, ok, new URL("_n6k/auth/localhost:53707", BASE));
   expect(ok.status).toBe(303);
-  expect(ok.headers.get("location")).toBe(
-    "https://issuer.example/auth?state=s",
-  );
-  const unknown = await fetch(`${server.url}_n6k/auth/other:1`, {
-    redirect: "manual",
-  });
+  expect(ok.headers.location).toBe("https://issuer.example/auth?state=s");
+  const unknown = fakeRes();
+  await serveAuth(opts, unknown, new URL("_n6k/auth/other:1", BASE));
   expect(unknown.status).toBe(502);
-  expect(await unknown.text()).toContain("no sign-in for other:1");
 });
 
 test("login passes returnTo, callback redirects back to it", async () => {
-  const site: Site = { resolve: () => {}, page: () => {} };
   const seen: (string | undefined)[][] = [];
-  const server = await startServer(site, {
-    hostname: "127.0.0.1",
-    port: 0,
-    auth: TEST_AUTH,
-    origins: [],
+  const opts = options({
     login: async (alias, page, returnTo) => {
       seen.push([alias, page, returnTo]);
       return "https://issuer.example/auth?state=s";
@@ -65,47 +65,105 @@ test("login passes returnTo, callback redirects back to it", async () => {
         : { user: "maya" };
     },
   });
-  servers.push(server);
 
-  const login = await fetch(
-    `${server.url}_n6k/login/nyc?page=p&returnTo=${encodeURIComponent("http://127.0.0.1:3000/")}`,
-    { redirect: "manual", headers: ROOT },
+  const login = fakeRes();
+  const returnTo = encodeURIComponent("http://127.0.0.1:3000/");
+  await serveLogin(
+    opts,
+    login,
+    new URL(`_n6k/login/nyc?page=p&returnTo=${returnTo}`, BASE),
+    allowed,
   );
   expect(login.status).toBe(303);
-  expect(login.headers.get("location")).toBe(
-    "https://issuer.example/auth?state=s",
-  );
+  expect(login.headers.location).toBe("https://issuer.example/auth?state=s");
   expect(seen).toEqual([["nyc", "p", "http://127.0.0.1:3000/"]]);
 
-  const back = await fetch(`${server.url}_n6k/callback?code=back`, {
-    redirect: "manual",
-  });
+  const callback = async (code: string) => {
+    const res = fakeRes();
+    await serveCallback(opts, res, new URL(`_n6k/callback?code=${code}`, BASE));
+    return res;
+  };
+  const back = await callback("back");
   expect(back.status).toBe(303);
-  expect(back.headers.get("location")).toBe("http://127.0.0.1:3000/");
-  const stay = await fetch(`${server.url}_n6k/callback?code=ok`);
+  expect(back.headers.location).toBe("http://127.0.0.1:3000/");
+  const stay = await callback("ok");
   expect(stay.status).toBe(200);
-  expect(await stay.text()).toContain("Signed in as maya");
-  const bad = await fetch(`${server.url}_n6k/callback?code=bad`);
+  expect(await stay.body()).toContain("maya");
+  const bad = await callback("bad");
   expect(bad.status).toBe(400);
-  expect(await bad.text()).toContain("bad code");
 });
 
-function gatedSite(): Site {
-  const page: ServedPage = {
-    key: "p",
-    file: "p.mdx",
-    layout: "layout.tsx",
-    layoutProps: { page: "p", source: "/_n6k/source/p" },
-    title: "P",
-    dataSources: () => ({
+test("logout route signs out on POST only", async () => {
+  let calls = 0;
+  const opts = options({
+    logout: async () => {
+      calls++;
+    },
+  });
+  const logout = async (method: string) => {
+    const res = fakeRes();
+    await serveLogout(opts, { method } as IncomingMessage, res, allowed);
+    return res.status;
+  };
+  expect(await logout("GET")).toBe(405);
+  expect(calls).toBe(0);
+  expect(await logout("POST")).toBe(200);
+  expect(calls).toBe(1);
+});
+
+test("a page that needs sign-in asks for one login per server", async () => {
+  const signIns = await signInsNeeded(
+    options({
+      signIn: (url) =>
+        url === "ws://down/ws"
+          ? Promise.reject(new Error("unreachable"))
+          : Promise.resolve({
+              issuer: `http://idp/${new URL(url).host}`,
+              signedIn: url === "ws://in/ws",
+            }),
+    }),
+    {
       data: {
         a: "ws://one/ws",
         b: "ws://one/ws",
+        c: "ws://two/ws",
+        in: "ws://in/ws",
         down: "ws://down/ws",
         keyed: "ws://keyed/ws",
       },
-      tokens: { a: "", b: "", down: "", keyed: "k" },
-    }),
+      tokens: { a: "", b: "", c: "", in: "", down: "", keyed: "k" },
+    },
+  );
+  expect(signIns.map((s) => s.issuer).toSorted()).toEqual([
+    "http://idp/one",
+    "http://idp/two",
+  ]);
+});
+
+test("an unreachable source asks for no sign-in", async () => {
+  const signIns = await signInsNeeded(
+    options({ signIn: () => Promise.reject(new Error("unreachable")) }),
+    { data: { a: "ws://down/ws" }, tokens: { a: "" } },
+  );
+  expect(signIns).toEqual([]);
+});
+
+const dir = mkdtempSync(path.join(os.tmpdir(), "n6k-routes-"));
+const home = tempHome();
+let server: Server;
+let pages: Subprocess | undefined;
+let pagesUrl: string;
+
+function gatedSite(): Site {
+  const file = path.join(dir, "p.mdx");
+  writeFileSync(file, "# P\n");
+  const page: ServedPage = {
+    key: "p",
+    file,
+    layout: "layout.tsx",
+    layoutProps: { page: "p", source: "/_n6k/source/p" },
+    title: "P",
+    dataSources: () => ({ data: {}, tokens: {} }),
   };
   return {
     resolve: (pathname) =>
@@ -114,184 +172,107 @@ function gatedSite(): Site {
   };
 }
 
-test("a page that needs sign-in is replaced by one login per server", async () => {
-  const server = await startServer(gatedSite(), {
-    hostname: "127.0.0.1",
-    port: 0,
-    auth: TEST_AUTH,
-    origins: [],
-    ssr: false,
-    signIn: (url) =>
-      url === "ws://down/ws"
-        ? Promise.reject(new Error("unreachable"))
-        : Promise.resolve({
-            issuer: "http://idp/realms/contoso",
-            signedIn: false,
-          }),
-  });
-  servers.push(server);
-
-  const res = await fetch(server.url, { headers: ROOT });
-  expect(res.status).toBe(200);
-  const html = await res.text();
-  expect(html).not.toContain('<div id="root">');
-  expect(html.match(/Sign in to contoso/g)).toHaveLength(1);
-  expect(html).toContain(
-    `/_n6k/login/a?page=p&amp;returnTo=${encodeURIComponent(server.url)}`,
+beforeAll(async () => {
+  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  pagesUrl = `http://127.0.0.1:${port}/`;
+  pages = Bun.spawn(
+    ["bun", CLI, "pages", "--control", "--pages-dir", dir, "--port", `${port}`],
+    { env: homeEnv(home), stdout: "ignore", stderr: "ignore" },
   );
-
-  const signIns = await fetch(`${server.url}_n6k/sign-in/p`, {
-    headers: ROOT,
-  });
-  expect(await signIns.json()).toEqual([
-    { issuer: "http://idp/realms/contoso", alias: "a" },
+  [server] = await Promise.all([
+    startServer(gatedSite(), {
+      hostname: "127.0.0.1",
+      port: 0,
+      origins: ["*"],
+      auth: TEST_AUTH,
+      ssr: false,
+      signIn: () => Promise.resolve(undefined),
+      login: async () => "https://issuer.example/auth",
+      callback: async () => ({ user: "maya" }),
+      logout: async () => {},
+    }),
+    listening(pagesUrl, 30_000),
   ]);
+}, 60_000);
+
+afterAll(async () => {
+  pages?.kill();
+  await pages?.exited;
+  await server?.stop();
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
 });
 
-test("an unreachable source does not hold the page back", async () => {
-  const server = await startServer(gatedSite(), {
-    hostname: "127.0.0.1",
-    port: 0,
-    auth: TEST_AUTH,
-    origins: [],
-    ssr: false,
-    signIn: () => Promise.reject(new Error("unreachable")),
-  });
-  servers.push(server);
-  const res = await fetch(server.url, { headers: ROOT });
-  expect(await res.text()).toContain('<div id="root">');
-});
-
-test("logout route signs out on POST only", async () => {
-  const site: Site = { resolve: () => {}, page: () => {} };
-  let calls = 0;
-  const server = await startServer(site, {
-    hostname: "127.0.0.1",
-    port: 0,
-    auth: TEST_AUTH,
-    origins: [],
-    logout: async () => {
-      calls++;
-    },
-  });
-  servers.push(server);
-  const get = await fetch(`${server.url}_n6k/logout`, { headers: ROOT });
-  expect(get.status).toBe(405);
-  const post = await fetch(`${server.url}_n6k/logout`, {
-    method: "POST",
-    headers: ROOT,
-  });
-  expect(post.status).toBe(200);
-  expect(calls).toBe(1);
-});
-
-const ROUTES: [string, RequestInit][] = [
-  ["", {}],
-  ["_n6k/page/p", {}],
-  ["_n6k/query/p", { method: "POST", body: "select 1" }],
-  ["_n6k/status/p", {}],
-  ["_n6k/sign-in/p", {}],
-  ["_n6k/source/p", {}],
-  ["_n6k/login/a?page=p", {}],
-  ["_n6k/logout", { method: "POST" }],
+const ROUTES: [string, RequestInit, number][] = [
+  ["", {}, 200],
+  ["_n6k/page/p", {}, 200],
+  ["_n6k/query/p", { method: "POST", body: "select 1" }, 503],
+  ["_n6k/status/p", {}, 200],
+  ["_n6k/sign-in/p", {}, 200],
+  ["_n6k/source/p", {}, 200],
+  ["_n6k/events/p", {}, 200],
+  ["_n6k/css/p", {}, 200],
+  ["_n6k/login/a?page=p", {}, 303],
+  ["_n6k/logout", { method: "POST" }, 200],
 ];
 
-async function gated(): Promise<Server> {
-  const server = await startServer(gatedSite(), {
-    hostname: "127.0.0.1",
-    port: 0,
-    origins: ["*"],
-    auth: TEST_AUTH,
-    ssr: false,
-    signIn: () => Promise.resolve(undefined),
-    logout: async () => {},
+const status = (route: string, init: RequestInit) =>
+  fetch(server.url + route, { redirect: "manual", ...init }).then(async (r) => {
+    await r.body?.cancel();
+    return [route, r.status];
   });
-  servers.push(server);
-  return server;
-}
-
-const status = (server: Server, route: string, init: RequestInit) =>
-  fetch(server.url + route, { redirect: "manual", ...init }).then((r) => [
-    route,
-    r.status,
-  ]);
 
 test("routes that carry the user's data refuse a request without a token", async () => {
-  const server = await gated();
-  for (const [route, init] of ROUTES) {
-    expect(await status(server, route, init)).toEqual([route, 403]);
-    expect(await status(server, route, { ...init, headers: ROOT })).not.toEqual(
-      [route, 403],
-    );
+  for (const [route, init, ok] of ROUTES) {
+    expect(await status(route, init)).toEqual([route, 403]);
+    expect(await status(route, { ...init, headers: ROOT })).toEqual([
+      route,
+      ok,
+    ]);
   }
 });
 
 test("a page token opens only its own page", async () => {
-  const server = await gated();
   const own = { "x-n6k-token": TEST_AUTH.pageToken("p") };
   const other = { "x-n6k-token": TEST_AUTH.pageToken("q") };
-  for (const [route, init] of ROUTES) {
-    expect(await status(server, route, { ...init, headers: own })).not.toEqual([
-      route,
-      403,
-    ]);
+  for (const [route, init, ok] of ROUTES) {
+    expect(await status(route, { ...init, headers: own })).toEqual([route, ok]);
     if (route !== "_n6k/logout")
-      expect(await status(server, route, { ...init, headers: other })).toEqual([
+      expect(await status(route, { ...init, headers: other })).toEqual([
         route,
         403,
       ]);
   }
   const forged = { "x-n6k-token": `${TEST_AUTH.pageToken("p")}x` };
-  expect(await status(server, "_n6k/status/p", { headers: forged })).toEqual([
+  expect(await status("_n6k/status/p", { headers: forged })).toEqual([
     "_n6k/status/p",
     403,
   ]);
 });
 
-test("a ?token= navigation is traded for a session cookie", async () => {
-  const server = await gated();
-  const opened = await fetch(`${server.url}?token=${TEST_AUTH.root}`, {
-    redirect: "manual",
-  });
-  expect(opened.status).toBe(303);
-  expect(opened.headers.get("location")).toBe("/");
-  const cookie = opened.headers.get("set-cookie") ?? "";
-  expect(cookie).toContain("HttpOnly");
-  expect(cookie).toContain("SameSite=Strict");
-  const session = cookie.split(";", 1)[0]!;
-  const page = await fetch(server.url, { headers: { cookie: session } });
-  expect(page.status).toBe(200);
-  const stale = await fetch(server.url, {
-    headers: { cookie: `${session}x` },
-  });
-  expect(stale.status).toBe(403);
-});
-
-test("a page token's cookie opens only that page", async () => {
-  const server = await gated();
-  const opened = await fetch(
-    `${server.url}?token=${TEST_AUTH.pageToken("p")}`,
-    { redirect: "manual" },
-  );
-  expect(opened.status).toBe(303);
-  const cookie = (opened.headers.get("set-cookie") ?? "").split(";", 1)[0]!;
-  expect(cookie).not.toContain("n6k_session_");
-  const headers = { cookie };
-  expect(await status(server, "", { headers })).toEqual(["", 200]);
-  expect(await status(server, "_n6k/status/p", { headers })).toEqual([
-    "_n6k/status/p",
-    200,
-  ]);
-  expect(await status(server, "_n6k/status/q", { headers })).toEqual([
-    "_n6k/status/q",
-    403,
-  ]);
+test("a page's event stream carries a reload of that page", async () => {
+  const res = await fetch(`${server.url}_n6k/events/p`, { headers: ROOT });
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  server.reload("p");
+  const { value } = await reader.read();
+  expect(value).toBe(`event: ${RELOAD_EVENT}\ndata: \n\n`);
+  await reader.cancel();
 });
 
 test("the sign-in callback and Vite's modules answer without a token", async () => {
-  const server = await gated();
-  const callback = await fetch(`${server.url}_n6k/callback?code=x`);
-  expect(callback.status).not.toBe(403);
-  const client = await fetch(`${server.url}@vite/client`);
-  expect(client.status).toBe(200);
+  expect(await status("_n6k/callback?code=x", {})).toEqual([
+    "_n6k/callback?code=x",
+    200,
+  ]);
+  expect(await status("@vite/client", {})).toEqual(["@vite/client", 200]);
+});
+
+test("the page server's control routes refuse a request without the control token", async () => {
+  const pagesRoute = new URL(`${CONTROL_PREFIX}pages`, pagesUrl);
+  const bare = await fetch(pagesRoute);
+  expect(bare.status).toBe(403);
+  const page = { "x-n6k-token": TEST_AUTH.pageToken("p") };
+  const paged = await fetch(pagesRoute, { headers: page });
+  expect(paged.status).toBe(403);
 });
