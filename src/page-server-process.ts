@@ -1,6 +1,7 @@
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
 import { Auth } from "./auth";
 import { codeOf, messageOf } from "./errors";
 import { SERVER_LOG } from "./log";
@@ -60,9 +61,9 @@ async function healthy(lock: Running): Promise<boolean> {
 }
 
 function commandOf(pid: number): string {
-  return Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)])
-    .stdout.toString()
-    .trim();
+  return spawnSync("ps", ["-o", "command=", "-p", String(pid)], {
+    encoding: "utf8",
+  }).stdout.trim();
 }
 
 // The pid in a lock may have been reused by an unrelated process.
@@ -71,13 +72,11 @@ function ours(pid: number): boolean {
 }
 
 function portOwner(port: number): number | undefined {
-  const out = Bun.spawnSync([
+  const out = spawnSync(
     "lsof",
-    "-nP",
-    `-iTCP:${port}`,
-    "-sTCP:LISTEN",
-    "-Fp",
-  ]).stdout.toString();
+    ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"],
+    { encoding: "utf8" },
+  ).stdout;
   const line = out.split("\n").find((l) => l.startsWith("p"));
   return line === undefined ? undefined : Number(line.slice(1));
 }
@@ -88,7 +87,7 @@ function dropLock(pid: number): void {
 
 async function exited(pid: number, ms: number): Promise<boolean> {
   for (let waited = 0; waited < ms && alive(pid); waited += 100)
-    await Bun.sleep(100);
+    await sleep(100);
   return !alive(pid);
 }
 
@@ -157,7 +156,7 @@ export async function findOrStartServer(
       rmSync(LOCK, { force: true });
       throw exitError(started.exitCode, options.port);
     }
-    await Bun.sleep(100);
+    await sleep(100);
   }
   throw new PagesError(
     `page server did not start within ${START_TIMEOUT_MS / 1000}s; see ${SERVER_LOG}. Call restart_server.`,

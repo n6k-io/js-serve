@@ -7,6 +7,7 @@ import { SUSPENSE_READ_KIND } from "@n6k.io/ui/lib/duckdb/query-keys";
 import { pageCss } from "./css";
 import { FAVICON } from "./files-route";
 import { SRC_DIR } from "./paths";
+import { escapeHtml } from "./sign-in";
 import { newQueryClient } from "./query-client";
 import { pageData } from "./page-data";
 import type { Layout as PageLayout, PageView } from "./page-view";
@@ -32,7 +33,7 @@ export function shell(page: PageSource & { title: string }): string {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${Bun.escapeHTML(page.title)}</title>
+    <title>${escapeHtml(page.title)}</title>
     ${FAVICON}
   </head>
   <body>

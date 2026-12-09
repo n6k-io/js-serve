@@ -1,5 +1,6 @@
 import path from "node:path";
 import { createReadStream } from "node:fs";
+import { readFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { findFont } from "./assets";
 import { SRC_DIR } from "./paths";
@@ -25,7 +26,7 @@ export async function serveSource(
   if (refused(name)) return send(res, 403, REFUSED);
   const page = site.page(name);
   if (!page) return send(res, 404, `no page ${key}`);
-  send(res, 200, await Bun.file(page.file).text(), {
+  send(res, 200, await readFile(page.file, "utf8"), {
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "no-store",
   });

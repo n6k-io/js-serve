@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   Client,
   type GetPromptResult,
@@ -48,7 +49,7 @@ export class TextTransport implements Transport {
 
   // Resolves once closed, or after ms.
   whenClosed(ms: number): Promise<void> {
-    return Promise.race([this.ended.promise, Bun.sleep(ms)]);
+    return Promise.race([this.ended.promise, sleep(ms)]);
   }
 
   async close(): Promise<void> {

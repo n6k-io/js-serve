@@ -8,6 +8,8 @@ import {
   readFileSync,
   statSync,
 } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 type ServerEntry = { url: string };
 type AliasEntry = { server: string; catalog: string };
@@ -46,7 +48,7 @@ export function parseConfig(text: string, file: string): McpConfig {
   const at = (what: string) => `${file}: ${what}`;
   let raw: unknown;
   try {
-    raw = Bun.YAML.parse(text);
+    raw = parseYaml(text);
   } catch (err) {
     throw new ConfigError(at(messageOf(err)));
   }
@@ -94,7 +96,7 @@ function loadConfig(file: string): McpConfig {
 
 async function saveConfig(file: string, config: McpConfig): Promise<void> {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  await Bun.write(file, Bun.YAML.stringify(config, null, 2));
+  await writeFile(file, stringifyYaml(config, { indent: 2 }));
   chmodSync(file, 0o600);
 }
 

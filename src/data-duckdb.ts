@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -150,7 +151,7 @@ export const sql = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 // An in-memory access token for every n6k URL under scope; a newer one replaces it.
 export function secretSql(scope: string, token: string): string {
-  const name = `n6k_${Bun.hash(scope).toString(36)}`;
+  const name = `n6k_${createHash("sha256").update(scope).digest("hex").slice(0, 16)}`;
   return `CREATE OR REPLACE SECRET ${name} (TYPE n6k, TOKEN ${sql(token)}, SCOPE ${sql(scope)})`;
 }
 

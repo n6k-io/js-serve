@@ -6,8 +6,11 @@ import {
   readdirSync,
   rmSync,
 } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { parse as parseYaml } from "yaml";
 import { FAVICON, sourceUrl } from "./files-route";
 import { PagesError, name } from "./pages";
+import { escapeHtml } from "./sign-in";
 import type { ServedPage, Site } from "./server";
 import type { DataSources } from "./vite-plugin";
 import { watchDir } from "./watch";
@@ -16,7 +19,7 @@ const FRONTMATTER = /^---\s*\n([\s\S]*?)---\s*\n/;
 
 function listing(pages: string[]): string {
   const items = pages.map(
-    (page) => `<li><a href="/${page}/">${Bun.escapeHTML(page)}</a></li>`,
+    (page) => `<li><a href="/${page}/">${escapeHtml(page)}</a></li>`,
   );
   return `<!doctype html>
 <html lang="en">
@@ -28,7 +31,7 @@ function listing(pages: string[]): string {
 function frontmatter(content: string): Record<string, unknown> {
   const match = FRONTMATTER.exec(content);
   if (!match) return {};
-  const parsed: unknown = Bun.YAML.parse(match[1]!);
+  const parsed: unknown = parseYaml(match[1]!);
   return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
     ? { ...parsed }
     : {};
@@ -138,7 +141,7 @@ export class PageStore implements Site {
     name(page, "page");
     checkNoAttach(content);
     const existed = this.entries.has(page);
-    await Bun.write(this.fileOf(page), content);
+    await writeFile(this.fileOf(page), content);
     const served = this.entries.get(page) ?? this.load(page);
     this.retitle(served, content);
     if (existed) this.onChange(page);
