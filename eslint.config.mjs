@@ -66,6 +66,6 @@ export default [
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {
-    ignores: ["node_modules/", "dist/"],
+    ignores: ["node_modules/", "dist/", "lib/"],
   },
 ];

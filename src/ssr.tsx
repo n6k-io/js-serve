@@ -1,16 +1,12 @@
-import path from "node:path";
 import { renderToReadableStream } from "react-dom/server";
-import { isRunnableDevEnvironment, type ViteDevServer } from "vite";
 import { dehydrate, type Query, type QueryClient } from "@tanstack/react-query";
 import type { Connect } from "@n6k.io/ui/duckdb";
 import { SUSPENSE_READ_KIND } from "@n6k.io/ui/lib/duckdb/query-keys";
 import { pageCss } from "./css";
 import { FAVICON } from "./files-route";
-import { SRC_DIR } from "./paths";
 import { escapeHtml } from "./sign-in";
 import { newQueryClient } from "./query-client";
 import { pageData } from "./page-data";
-import type { Layout as PageLayout, PageView } from "./page-view";
 import {
   CLIENT_DATA,
   PAGE_ID,
@@ -20,7 +16,7 @@ import {
   type ServerRender,
 } from "./request";
 import { DATA_TIMEOUT_MS, type Engine, type ServerData } from "./server-data";
-import type Root from "./root";
+import type { SsrLoader } from "./ssr-modules";
 import { entryUrl, type PageSource } from "./vite-plugin";
 import { messageOf } from "./errors";
 import { CHECK_WAIT_MS } from "./render-report";
@@ -147,7 +143,7 @@ function serialize(state: unknown): string | undefined {
 }
 
 async function renderPage(
-  vite: ViteDevServer,
+  load: SsrLoader,
   page: PageSource,
   search: string,
   engine: Engine | undefined,
@@ -155,19 +151,11 @@ async function renderPage(
   // Gets each render error, also when the whole render then fails, and each part the abort cut off.
   collected?: Collected,
 ): Promise<Rendered> {
-  const env = vite.environments.ssr;
-  if (!isRunnableDevEnvironment(env))
-    throw new Error("vite: the ssr environment cannot run modules");
-  const [root, layout, view, css, parsed] = await Promise.all([
-    env.runner.import(path.join(SRC_DIR, "root.tsx")),
-    env.runner.import(page.layout),
-    env.runner.import(path.join(SRC_DIR, "page-view.tsx")),
+  const [{ Root: RootView, View, Layout }, css, parsed] = await Promise.all([
+    load(page.layout),
     pageCss(page.file, page.layout),
     pageData(page),
   ]);
-  const RootView: typeof Root = root.default;
-  const Layout: PageLayout = layout.default;
-  const View: typeof PageView = view.PageView;
   const client = newQueryClient();
   const abort = new AbortController();
   const started = performance.now();
@@ -227,7 +215,7 @@ async function renderPage(
 
 // A render of the page given waitMs of data, and what it found.
 export async function checkRender(
-  vite: ViteDevServer,
+  load: SsrLoader,
   page: PageSource,
   data: ServerData,
   waitMs = CHECK_WAIT_MS,
@@ -249,7 +237,7 @@ export async function checkRender(
     if (skipped) check.sources.push(`no server data: ${skipped}`);
     for (const [alias, message] of Object.entries(failures))
       check.sources.push(`no data for ${alias}: ${message}`);
-    const rendered = await renderPage(vite, page, "", engine, waitMs, check);
+    const rendered = await renderPage(load, page, "", engine, waitMs, check);
     check.queryErrors = rendered.queryErrors;
     check.settledMs = rendered.settledMs;
   } catch (err) {
@@ -268,7 +256,7 @@ const script = (id: string, body: string) =>
 // Fills the shell after transformIndexHtml, so Vite never rewrites URLs inside the rendered markup.
 // A failed render serves the shell with only the summary added, rendered by the client alone.
 export async function withServerRender(
-  vite: ViteDevServer,
+  load: SsrLoader,
   { page, search }: { page: PageSource; search: string },
   shell: string,
   data: ServerData,
@@ -287,7 +275,7 @@ export async function withServerRender(
       page.dataSources(),
     );
     Object.assign(summary, { failures, skipped });
-    rendered = await renderPage(vite, page, search, engine);
+    rendered = await renderPage(load, page, search, engine);
     summary.reads = rendered.reads;
     summary.failedReads = rendered.failedReads;
   } catch (err) {

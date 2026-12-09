@@ -7,6 +7,7 @@ export const SERVE_ROOT = path.dirname(
   path.dirname(fileURLToPath(import.meta.url)),
 );
 export const SRC_DIR = path.join(SERVE_ROOT, "src");
+export const SSR_DIST = path.join(SERVE_ROOT, "dist", "ssr");
 
 function nodeModulesChain(fromDir: string): string[] {
   const dirs: string[] = [];

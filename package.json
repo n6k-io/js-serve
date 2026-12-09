@@ -8,17 +8,18 @@
   "type": "module",
   "files": [
     "src",
+    "lib",
     "dist",
     "tsconfig.json"
   ],
   "bin": {
-    "n6k-serve": "dist/cli.js"
+    "n6k-serve": "lib/cli.js"
   },
   "exports": {
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "bun --bun tsdown",
+    "build": "bun --bun tsdown && bun scripts/vite-build.ts",
     "prepack": "bun run build",
     "test": "bun test",
     "test:panel": "bun scripts/panel-check/index.ts",
@@ -29,7 +30,7 @@
     "fmt": "prettier --write --log-level=warn .",
     "check": "bun run fmt && bun run lint --fix && bun run typecheck",
     "fmt:check": "prettier --check .",
-    "ci": "bun run fmt:check && bun run lint && bun run typecheck && bun test"
+    "ci": "bun run fmt:check && bun run lint && bun run typecheck && bun run build && bun test"
   },
   "dependencies": {
     "@duckdb/duckdb-wasm": "1.33.1-dev114.0",

@@ -9,7 +9,8 @@ import { ROOT, TEST_AUTH } from "./auth-kit";
 import { startServer, type ServedPage, type Server, type Site } from "./server";
 import { NO_DATA } from "./server-data";
 import { serveSite } from "./site-route";
-import { shell } from "./ssr";
+import { shell, withServerRender } from "./ssr";
+import { builtModules, viteModules } from "./ssr-modules";
 import { fakeRes } from "./test-kit";
 
 const dir = mkdtempSync(path.join(tmpdir(), "n6k-ssr-"));
@@ -96,3 +97,11 @@ test("--no-ssr serves the page's shell", async () => {
   expect(res.status).toBe(200);
   expect(await res.body()).toBe(shell(page));
 });
+
+test("dist/ssr renders the same markup as Vite", async () => {
+  const render = (load: typeof builtModules) =>
+    withServerRender(load, { page, search: "" }, shell(page), NO_DATA);
+  const built = await render(builtModules);
+  expect(rootOf(built)).toContain("Hello SSR");
+  expect(rootOf(built)).toBe(rootOf(await render(viteModules(server.vite))));
+}, 60_000);

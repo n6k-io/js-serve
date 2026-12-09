@@ -4,6 +4,7 @@ import { ANY_PAGE } from "./auth";
 import { send, type Refused, type Serving, type Site } from "./server";
 import { loginPage, signInsNeeded, tokenPage } from "./sign-in-route";
 import { shell, withServerRender } from "./ssr";
+import { viteModules } from "./ssr-modules";
 import type { ServerData } from "./server-data";
 
 export async function serveSite(
@@ -53,7 +54,7 @@ export async function serveSite(
     res,
     200,
     (options.ssr ?? true)
-      ? await withServerRender(vite, page, base, data)
+      ? await withServerRender(viteModules(vite), page, base, data)
       : base,
     html,
   );

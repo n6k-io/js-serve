@@ -30,6 +30,7 @@ import {
 import { serveSite } from "./site-route";
 import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender, type RenderCheck } from "./ssr";
+import { viteModules } from "./ssr-modules";
 import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
@@ -268,7 +269,7 @@ export async function startServer(
       if (page) invalidateCss(realPath(page.file));
       events.reload(key);
     },
-    check: (page, waitMs) => checkRender(vite, page, data, waitMs),
+    check: (page, waitMs) => checkRender(viteModules(vite), page, data, waitMs),
     stop: async () => {
       events.close();
       data.stop();
