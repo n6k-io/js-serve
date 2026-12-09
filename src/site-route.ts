@@ -1,8 +1,8 @@
 import type { ServerResponse } from "node:http";
 import type { ViteDevServer } from "vite";
-import { ANY_PAGE, REFUSED } from "./auth";
+import { ANY_PAGE } from "./auth";
 import { send, type Refused, type Serving, type Site } from "./server";
-import { loginPage, signInsNeeded } from "./sign-in-route";
+import { loginPage, signInsNeeded, tokenPage } from "./sign-in-route";
 import { shell, withServerRender } from "./ssr";
 import type { ServerData } from "./server-data";
 
@@ -22,7 +22,9 @@ export async function serveSite(
     return false;
   const key = resolved.kind === "page" ? resolved.page.key : undefined;
   if (refused(resolved.kind === "redirect" ? ANY_PAGE : key)) {
-    send(res, 403, REFUSED);
+    send(res, 403, tokenPage(url), {
+      "Content-Type": "text/html; charset=utf-8",
+    });
     return true;
   }
   if (resolved.kind === "redirect") {

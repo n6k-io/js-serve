@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { LoginStatus } from "./oidc";
 import { scopeOf } from "./saved-logins";
-import { REFUSED } from "./auth";
+import { REFUSED, TOKEN_PARAM } from "./auth";
 import {
   AUTH_PREFIX,
   LOGIN_PREFIX,
@@ -77,6 +77,22 @@ function message(title: string, detail: string): string {
   return page(
     title,
     `<div class="n6k-sign-in"><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></div>`,
+  );
+}
+
+// Submitting the form reloads url with ?token=, which Auth.exchange trades for a cookie.
+export function tokenPage(url: URL): string {
+  const kept = [...url.searchParams]
+    .filter(([name]) => name !== TOKEN_PARAM)
+    .map(
+      ([name, value]) =>
+        `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}" />`,
+    )
+    .join("");
+  const link = `${url.origin}/?${TOKEN_PARAM}=…`;
+  return page(
+    "Access link needed",
+    `<div class="n6k-sign-in"><main><h1>Access link needed</h1><p>Open the link n6k-serve printed in the terminal where it was started (<code>${escapeHtml(link)}</code>), or paste the token from it here.</p><form method="get" action="${escapeHtml(url.pathname)}">${kept}<input name="${TOKEN_PARAM}" placeholder="token" autocomplete="off" required autofocus /><button type="submit">Open</button></form></main></div>`,
   );
 }
 

@@ -30,6 +30,10 @@ export const SIGN_IN_CSS = `
 .n6k-sign-in p { margin: 0 0 1.5rem; color: #555; }
 .n6k-sign-in a { display: block; margin-top: .5rem; padding: .6rem 1rem; border-radius: 8px; background: #111; color: #fff; text-align: center; text-decoration: none; }
 .n6k-sign-in small { display: block; margin-top: .25rem; color: #888; text-align: center; word-break: break-all; }
+.n6k-sign-in code { font-size: .9em; word-break: break-all; }
+.n6k-sign-in form { display: flex; gap: .5rem; }
+.n6k-sign-in input { flex: 1; min-width: 0; padding: .55rem .75rem; border: 1px solid #ccc; border-radius: 8px; font: inherit; }
+.n6k-sign-in button { padding: .6rem 1rem; border: 0; border-radius: 8px; background: #111; color: #fff; font: inherit; cursor: pointer; }
 `;
 
 const ESCAPES: Record<string, string> = {
