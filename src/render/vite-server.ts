@@ -16,7 +16,7 @@ import type { SsrLoader } from "./ssr-modules";
 import { stderrLogger } from "./vite-log";
 import { N6K_OPTIMIZE_DEPS, N6K_RESOLVE, n6kServePlugins } from "./vite-plugin";
 
-export function viteModules(vite: ViteDevServer): SsrLoader {
+function viteModules(vite: ViteDevServer): SsrLoader {
   return async (layout) => {
     const env = vite.environments.ssr;
     if (!isRunnableDevEnvironment(env))
@@ -39,7 +39,7 @@ const servedAt = (file: string) => JSON.stringify(servedPath(file));
 const PREAMBLE = path.join(SRC_DIR, "mcp", "app", "preamble.ts");
 
 // Transformed per request so edits show; filled after, so Vite never rewrites URLs inside the fills.
-export function viteRender(vite: ViteDevServer): PageRender {
+function viteRender(vite: ViteDevServer): PageRender {
   return {
     load: viteModules(vite),
     html: async (name, fills) => {

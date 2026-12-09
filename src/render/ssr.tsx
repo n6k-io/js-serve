@@ -8,7 +8,6 @@ import { pageData } from "./page-data";
 import {
   CLIENT_DATA,
   PAGE_ID,
-  ROOT_CSS_ATTR,
   SSR_STYLE_ATTR,
   STATE_ID,
   SUMMARY_ID,
@@ -47,7 +46,7 @@ export type RenderError = {
   componentStack?: string;
 };
 
-export type QueryError = { sql: string; message: string };
+type QueryError = { sql: string; message: string };
 
 export type RenderCheck = {
   // Why the page's data sources are missing, one line each.

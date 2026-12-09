@@ -90,22 +90,6 @@ export function tokenPage(render: PageRender, url: URL): Promise<string> {
   );
 }
 
-// Submitting the form reloads url with ?token=, which Auth.exchange trades for a cookie.
-export function tokenPage(url: URL): string {
-  const kept = [...url.searchParams]
-    .filter(([name]) => name !== TOKEN_PARAM)
-    .map(
-      ([name, value]) =>
-        `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}" />`,
-    )
-    .join("");
-  const link = `${url.origin}/?${TOKEN_PARAM}=…`;
-  return page(
-    "Access link needed",
-    `<div class="n6k-sign-in"><main><h1>Access link needed</h1><p>Open the link n6k-serve printed in the terminal where it was started (<code>${escapeHtml(link)}</code>), or paste the token from it here.</p><form method="get" action="${escapeHtml(url.pathname)}">${kept}<input name="${TOKEN_PARAM}" placeholder="token" autocomplete="off" required autofocus /><button type="submit">Open</button></form></main></div>`,
-  );
-}
-
 export function loginPage(
   render: PageRender,
   signIns: SignIn[],
