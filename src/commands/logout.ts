@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { LogoutError, logout } from "../logout";
+import { LogoutError, logout } from "../auth/logout";
 import { usage, type Context } from "./options";
 
 export function registerLogout(program: Command, ctx: Context): void {

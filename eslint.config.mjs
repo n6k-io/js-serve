@@ -39,7 +39,7 @@ export default [
     },
   },
   {
-    files: ["**/*.test.ts", "**/*.test.tsx"],
+    files: ["**/*.test.ts", "**/*.test.tsx", "src/test-kit.ts"],
     rules: {
       // Tests often need structural stubs / narrowing casts; assertions are
       // acceptable here.
@@ -57,15 +57,15 @@ export default [
   },
   {
     // Copied from template: the @n6k.io/ui component set is cast to MDXComponents.
-    files: ["src/mdx-components.tsx"],
+    files: ["src/render/mdx-components.tsx"],
     rules: { "@typescript-eslint/consistent-type-assertions": "off" },
   },
   {
     // Rollup/Vite hooks receive their plugin context as `this`.
-    files: ["src/vite-plugin.ts"],
+    files: ["src/render/vite-plugin.ts"],
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {
-    ignores: ["node_modules/", "dist/"],
+    ignores: ["node_modules/", "dist/", "lib/"],
   },
 ];

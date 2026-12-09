@@ -12,7 +12,7 @@ import {
   pageServerPid,
   spawnMcp,
   stopPageServer,
-} from "../../src/mcp-harness";
+} from "../../src/mcp/harness";
 
 const CHROME =
   process.env.CHROME ??
@@ -266,7 +266,7 @@ try {
     `panel shows data (${JSON.stringify(t.slice(0, 60))})`,
   );
   const source: unknown = await inPanel(
-    `import("http://127.0.0.1:54761/src/chrome/source.ts").then((m) => m.fetchSource("/_n6k/source/${PAGE}")).catch((e) => "error: " + e.message)`,
+    `import("http://127.0.0.1:54761/src/render/chrome/source.ts").then((m) => m.fetchSource("/_n6k/source/${PAGE}")).catch((e) => "error: " + e.message)`,
   );
   check(
     typeof source === "string" && source.includes("# Sign-in check"),

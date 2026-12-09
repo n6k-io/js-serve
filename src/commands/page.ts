@@ -1,27 +1,26 @@
 import path from "node:path";
-import { Auth, TOKEN_PARAM } from "../auth";
+import { Auth, TOKEN_PARAM } from "../auth/auth";
 import { existsSync, readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { parseAttachUrls } from "@n6k.io/build/pipeline";
-import { DataArgError, resolveData, type DataSource } from "../data-args";
-import { DataCore, sessionData, sourcesConfig } from "../data-core";
-import { sourceUrl } from "../files-route";
-import { LoginTokens } from "../login-tokens";
-import { OidcLogins } from "../oidc";
+import { DataArgError, resolveData, type DataSource } from "../data/args";
+import { DataCore, sessionData, sourcesConfig } from "../data/core";
+import { sourceUrl } from "../http/files-route";
+import { LoginTokens } from "../auth/login-tokens";
+import { OidcLogins } from "../auth/oidc";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
 import { stderrLog } from "../log";
-import { SavedLogins, scopeOf } from "../saved-logins";
-import { CALLBACK_PATH } from "../sign-in";
+import { SavedLogins, scopeOf } from "../auth/saved-logins";
+import { AUTH_PREFIX, CALLBACK_PATH } from "../auth/sign-in";
 import { nativeOrReason } from "../native";
 import {
-  reloadPage,
   startServer,
   type ServeOptions,
   type ServedPage,
   type Site,
-} from "../server";
-import type { DataSources } from "../vite-plugin";
-import { watchFile } from "../watch";
+} from "../http/server";
+import type { DataSources } from "../render/vite-plugin";
+import { watchFile } from "../page-server/watch";
 import {
   serveOptions,
   usage,
@@ -124,9 +123,12 @@ async function servePage(
   const site: Site = {
     resolve: (pathname) => ({ kind: "page", page, rest: pathname }),
     page: (key) => (key === "" ? page : undefined),
+    list: () => [""],
   };
   const log = stderrLog("page");
   const tokens = new LoginTokens(saved, log);
+  // Only hosts a sign-in link was handed out for: the route takes no token.
+  const signInUrls = new Map<string, string>();
   // A token given in --data, else the stored login.
   const tokenFor = (url: string) =>
     Object.values(data).find((s) => s.url === url && s.token !== "")?.token;
@@ -137,7 +139,14 @@ async function servePage(
     {
       token: async (url) => tokenFor(url) ?? tokens.token(url),
       forget: (url) => tokens.forget(url),
-      signInLink: async () => {},
+      issuer: (url: string) => logins.status(url).then((s) => s?.issuer),
+      stamp: () => saved.stamp(),
+      signInLink: async (url) => {
+        if (!(await logins.status(url))) return;
+        const host = scopeOf(url);
+        signInUrls.set(host, url);
+        return new URL(AUTH_PREFIX + host, server.url).href;
+      },
       logout: async (url) => {
         tokens.forget(url);
         return saved.remove(scopeOf(url));
@@ -158,6 +167,11 @@ async function servePage(
       if (!source) throw new Error(`no source ${alias}`);
       return logins.start(source.url, redirectUri(), returnTo);
     },
+    loginHost: async (host) => {
+      const url = signInUrls.get(host);
+      if (!url) throw new Error(`no sign-in was asked for ${host}`);
+      return logins.start(url, redirectUri());
+    },
   });
 
   console.error(`n6k-serve ${server.url}?${TOKEN_PARAM}=${auth.root}`);
@@ -170,7 +184,7 @@ async function servePage(
       data = nextData;
       const dataChanged = JSON.stringify(next) !== JSON.stringify(sources);
       sources = next;
-      reloadPage(server, "");
+      server.reload("");
       if (dataChanged)
         console.error(`reloaded ${path.basename(mdxPath)}: data changed`);
     } catch (err) {

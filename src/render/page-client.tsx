@@ -1,0 +1,251 @@
+/// <reference types="vite/client" />
+import { Component, type ReactNode } from "react";
+import rootCssUrl from "./globals.css?url";
+import {
+  createRoot,
+  hydrateRoot,
+  type Root as ReactRoot,
+} from "react-dom/client";
+import { hydrate, type DehydratedState } from "@tanstack/react-query";
+import Root from "./root";
+import { PanelMessage } from "./panel-message";
+import { PANEL_FLAG } from "../mcp/app/panel-flag";
+import { newQueryClient } from "../data/query-client";
+import { serverUrl, viewHeaders } from "./page-origin";
+import { PageView, type Layout, type PageJson } from "./page-view";
+import {
+  CLIENT_DATA,
+  CSS_PREFIX,
+  EVENTS_PREFIX,
+  PAGE_ID,
+  PAGE_PREFIX,
+  RELOAD_EVENT,
+  ROOT_CSS,
+  ROOT_CSS_ATTR,
+  SSR_STYLE,
+  SSR_STYLE_ATTR,
+  STATE_ID,
+} from "../request";
+
+const RECONNECT_MS = 2000;
+
+async function fetchPage(key: string): Promise<PageJson> {
+  const res = await fetch(serverUrl(PAGE_PREFIX + encodeURIComponent(key)), {
+    cache: "no-store",
+    headers: viewHeaders(),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  const data: PageJson = await res.json();
+  return data;
+}
+
+async function fetchCss(key: string): Promise<string> {
+  const res = await fetch(serverUrl(CSS_PREFIX + encodeURIComponent(key)), {
+    cache: "no-store",
+    headers: viewHeaders(),
+  });
+  if (!res.ok) throw new Error(await res.text());
+  return res.text();
+}
+
+function styleElement(): HTMLStyleElement {
+  const found = document.querySelector<HTMLStyleElement>(SSR_STYLE);
+  if (found) return found;
+  const style = document.createElement("style");
+  style.setAttribute(SSR_STYLE_ATTR, "");
+  document.head.append(style);
+  return style;
+}
+
+// Absolute: the MCP panel runs on another origin.
+const ROOT_CSS_HREF = new URL(rootCssUrl, import.meta.url).href;
+
+function rootCssLink(): HTMLLinkElement {
+  const found = document.querySelector<HTMLLinkElement>(ROOT_CSS);
+  if (found) return found;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.setAttribute(ROOT_CSS_ATTR, "");
+  link.href = ROOT_CSS_HREF;
+  document.head.append(link);
+  return link;
+}
+
+// Vite serves the root CSS unbundled in dev; an update may have changed what it scans.
+import.meta.hot?.on("vite:afterUpdate", () => {
+  const link = document.querySelector<HTMLLinkElement>(ROOT_CSS);
+  if (!link) return;
+  const url = new URL(link.href);
+  url.searchParams.set("t", String(Date.now()));
+  link.href = url.href;
+});
+
+async function applyCss(key: string): Promise<void> {
+  const css = await fetchCss(key);
+  styleElement().textContent = css;
+}
+
+// Calls onReload for each reload event, and on each reconnect, since events may have been missed.
+async function onReloads(
+  key: string,
+  onReload: () => void,
+  signal: AbortSignal,
+): Promise<void> {
+  const url = serverUrl(EVENTS_PREFIX + encodeURIComponent(key));
+  for (let connected = false; !signal.aborted;) {
+    try {
+      const res = await fetch(url, {
+        cache: "no-store",
+        headers: viewHeaders(),
+        signal,
+      });
+      if (!res.ok || !res.body) throw new Error(`${res.status}`);
+      if (connected) onReload();
+      connected = true;
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffered = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffered += value;
+        const events = buffered.split("\n\n");
+        buffered = events.pop() ?? "";
+        for (const event of events)
+          if (event.split("\n").includes(`event: ${RELOAD_EVENT}`)) onReload();
+      }
+    } catch {
+      // Server restart, network drop or a non-OK response: reconnect.
+    }
+    await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
+  }
+}
+
+function embedded<T>(id: string): T | undefined {
+  const text = document.querySelector(`#${id}`)?.textContent;
+  if (!text) return undefined;
+  const value: T = JSON.parse(text);
+  return value;
+}
+
+const onRecoverableError = (error: unknown) => {
+  if (!(error instanceof Error && error.message.includes(CLIENT_DATA)))
+    reportError(error);
+};
+
+type BoundaryProps = {
+  version: number;
+  // Called once the render it was passed with is committed.
+  onCommit?: () => void;
+  children: ReactNode;
+};
+
+// Renders the styled error in place of a page whose Root, Layout or view throws.
+// A new `version` (the next save) renders the page again. Adds no element, so
+// the server render's useId values still match on hydration.
+class PageBoundary extends Component<
+  BoundaryProps,
+  { error?: Error; version: number }
+> {
+  override state: { error?: Error; version: number } = {
+    version: this.props.version,
+  };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(
+    props: { version: number },
+    state: { version: number },
+  ) {
+    return props.version === state.version
+      ? null
+      : { error: undefined, version: props.version };
+  }
+
+  override componentDidMount() {
+    this.props.onCommit?.();
+  }
+
+  override componentDidUpdate() {
+    this.props.onCommit?.();
+  }
+
+  override render() {
+    const { error } = this.state;
+    return error ? (
+      <PanelMessage detail={error.message} />
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+// The panel keeps one React root across the pages it shows.
+let panelMount: { root: ReactRoot; stop: AbortController } | undefined;
+
+// Renders the page from the server render's embedded data, or fetches it
+// (the MCP panel has no server render), and resolves once it is committed. A
+// save re-renders in place; when the page's aliases changed the browser
+// reloads the document and the panel remounts Root.
+export async function mount(key: string, Layout: Layout): Promise<void> {
+  const panel = Reflect.has(globalThis, PANEL_FLAG);
+  let client = newQueryClient();
+  const state = embedded<DehydratedState>(STATE_ID);
+  if (state !== undefined) hydrate(client, state);
+  rootCssLink();
+  const css = document.querySelector(SSR_STYLE) ? undefined : applyCss(key);
+  let data = embedded<PageJson>(PAGE_ID) ?? (await fetchPage(key));
+  await css;
+  let version = 0;
+  const tree = (page: PageJson, onCommit?: () => void) => (
+    <PageBoundary version={version} onCommit={onCommit}>
+      <Root
+        // Root opens its data connections for the aliases it starts with.
+        key={[key, ...page.aliases].join("\n")}
+        page={key}
+        aliases={page.aliases}
+        client={client}
+      >
+        <PageView data={page} Layout={Layout} />
+      </Root>
+    </PageBoundary>
+  );
+  const container = document.querySelector("#root");
+  if (!container) throw new Error("n6k: no #root");
+  const stop = new AbortController();
+  let root: ReactRoot;
+  await new Promise<void>((committed) => {
+    if (panel) {
+      panelMount?.stop.abort();
+      root = panelMount?.root ?? createRoot(container);
+      panelMount = { root, stop };
+      root.render(tree(data, committed));
+    } else if (container.hasChildNodes()) {
+      root = hydrateRoot(container, tree(data, committed), {
+        onRecoverableError,
+      });
+    } else {
+      root = createRoot(container);
+      root.render(tree(data, committed));
+    }
+  });
+  const reload = async () => {
+    const [next] = await Promise.all([fetchPage(key), applyCss(key)]);
+    if (stop.signal.aborted) return;
+    if (next.aliases.join("\n") !== data.aliases.join("\n")) {
+      if (!panel) return location.reload();
+      client = newQueryClient();
+    }
+    version++;
+    data = next;
+    root.render(tree(next));
+  };
+  void onReloads(
+    key,
+    () => {
+      reload().catch(reportError);
+    },
+    stop.signal,
+  );
+}

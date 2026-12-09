@@ -1,0 +1,178 @@
+import { App } from "@modelcontextprotocol/ext-apps";
+import {
+  ROOT_CSS_ATTR,
+  ROOT_CSS_META,
+  TOKEN_HEADER,
+  TOKEN_PARAM,
+} from "../../request";
+import {
+  LOGOUT_PATH,
+  SIGN_IN_CSS,
+  SIGN_IN_PREFIX,
+  loginPath,
+  signInMarkup,
+  type SignIn,
+} from "../../auth/sign-in";
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { PANEL_FLAG, PANEL_SIGN_OUT } from "./panel-flag";
+import { messageOf } from "../../errors";
+import { provideReact } from "../../render/react-global";
+import { Loading, PanelMessage, STATUS_ID } from "../../render/panel-message";
+
+const SIGN_IN_POLL_MS = 2000;
+const OVERLAY_ID = "n6k-sign-in";
+// How long the panel waits for a tool result, and for a signed-in page to render.
+const WAIT_MS = 60_000;
+
+provideReact();
+
+const rootCss = document.querySelector<HTMLMetaElement>(
+  `meta[name="${CSS.escape(ROOT_CSS_META)}"]`,
+)?.content;
+if (rootCss) {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.setAttribute(ROOT_CSS_ATTR, "");
+  link.href = rootCss;
+  document.head.append(link);
+}
+
+const app = new App(
+  { name: "n6k-serve", version: "1" },
+  { availableDisplayModes: ["inline", "fullscreen"] },
+);
+
+let shown = 0;
+
+type Shown = { base: string; page: string; token: string; turn: number };
+
+const statusElement = document.querySelector(`#${STATUS_ID}`);
+if (!statusElement) throw new Error(`n6k: no #${STATUS_ID}`);
+// Over #root, which the page's React owns: the placeholder, an error, or nothing.
+const status = createRoot(statusElement);
+
+function fail(detail: string): void {
+  hideSignIn();
+  status.render(createElement(PanelMessage, { detail }));
+}
+
+function stringField(content: unknown, key: string): string | undefined {
+  if (typeof content !== "object" || content === null) return undefined;
+  const value: unknown = Reflect.get(content, key);
+  return typeof value === "string" ? value : undefined;
+}
+
+async function signInsFor({ base, page, token }: Shown): Promise<SignIn[]> {
+  const res = await fetch(
+    new URL(SIGN_IN_PREFIX + encodeURIComponent(page), base),
+    { cache: "no-store", headers: { [TOKEN_HEADER]: token } },
+  );
+  if (!res.ok) throw new Error(`sign-in check: ${await res.text()}`);
+  const signIns: SignIn[] = await res.json();
+  return signIns;
+}
+
+// An overlay, not #root's content: once the page is imported, React owns #root.
+function showSignIn({ base, page, token }: Shown, signIns: SignIn[]): void {
+  // Opened in the browser, outside the panel: the token goes in the link.
+  const href = (alias: string) => {
+    const url = new URL(loginPath(alias, page), base);
+    url.searchParams.set(TOKEN_PARAM, token);
+    return url.href;
+  };
+  let overlay = document.querySelector<HTMLElement>(`#${OVERLAY_ID}`);
+  if (!overlay) {
+    overlay = document.createElement("div");
+    overlay.id = OVERLAY_ID;
+    overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647";
+    document.body.append(overlay);
+  }
+  overlay.innerHTML = `<style>${SIGN_IN_CSS}</style>${signInMarkup(signIns, href)}`;
+  for (const link of overlay.querySelectorAll<HTMLAnchorElement>(
+    "a[data-alias]",
+  ))
+    link.addEventListener("click", (event) => {
+      event.preventDefault();
+      void app.openLink({ url: link.href }).then(({ isError }) => {
+        const note = overlay?.querySelector("p");
+        if (isError && note)
+          note.textContent = `This app cannot open the sign-in link. Ask Claude to sign you in to "${page}".`;
+      });
+    });
+}
+
+function hideSignIn(): void {
+  document.querySelector(`#${OVERLAY_ID}`)?.remove();
+}
+
+// Resolves true once every source the page reads is signed in to; false when
+// another page was shown meanwhile.
+async function whenSignedIn(at: Shown): Promise<boolean> {
+  for (;;) {
+    const signIns = await signInsFor(at);
+    if (at.turn !== shown) return false;
+    if (signIns.length === 0) {
+      hideSignIn();
+      return true;
+    }
+    showSignIn(at, signIns);
+    await new Promise((resolve) => setTimeout(resolve, SIGN_IN_POLL_MS));
+  }
+}
+
+async function signOut(at: Shown): Promise<void> {
+  const res = await fetch(new URL(LOGOUT_PATH, at.base), {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: at.token },
+  });
+  if (!res.ok) throw new Error(`sign out: ${await res.text()}`);
+  await whenSignedIn(at);
+}
+
+app.ontoolresult = async (result) => {
+  const turn = ++shown;
+  const current = () => turn === shown;
+  if (turn > 1) status.render(createElement(Loading));
+  const content = result.structuredContent;
+  const client = stringField(content, "client");
+  const page = stringField(content, "page");
+  const url = stringField(content, "url");
+  const token = stringField(content, "token");
+  if (!client || page === undefined || url === undefined || token === undefined)
+    return fail("The tool result carries no page.");
+  const at: Shown = { base: new URL("/", url).href, page, token, turn };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    if (!(await whenSignedIn(at))) return;
+    timer = setTimeout(() => {
+      if (current()) fail(`The page did not load within ${WAIT_MS / 1000}s.`);
+    }, WAIT_MS);
+    Object.assign(globalThis, {
+      [PANEL_FLAG]: token,
+      [PANEL_SIGN_OUT]: () => signOut(at),
+    });
+    const start: unknown = Reflect.get(
+      await import(/* @vite-ignore */ client),
+      "start",
+    );
+    if (!current()) return;
+    if (typeof start !== "function") throw new Error(`${client}: no start`);
+    await start(page);
+    if (current()) status.render(null);
+  } catch (err) {
+    if (current()) fail(messageOf(err));
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+setTimeout(() => {
+  if (shown === 0) fail("No page arrived from the host.");
+}, WAIT_MS);
+
+try {
+  await app.connect();
+} catch (err) {
+  fail(`Could not connect to the host: ${messageOf(err)}`);
+}

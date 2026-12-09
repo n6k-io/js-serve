@@ -1,86 +1,64 @@
-// Renders the MCP panel the way a web host does (outer sandbox frame on a second origin,
-// inner frame with the ui:// HTML) in headless Chrome, against a cold Vite cache.
-// Run with `bun run test:panel`; needs Chrome (CHROME=path to override).
+// Opens /dev/panel in headless Chrome for a page set through MCP: the built
+// client, or with --dev Vite's against a cold cache. Needs Chrome.
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import {
   logFile,
+  rootHeader,
   spawnMcp,
   stopPageServer,
   tempHome,
-} from "../../src/mcp-harness";
+} from "../../src/mcp/harness";
+import {
+  LOADING_TEXT,
+  PANEL_ERROR_TITLE,
+} from "../../src/render/panel-message";
+import {
+  DEV_HOST_COUNTS,
+  DEV_PANEL_PATH,
+  type PanelError,
+} from "../../src/mcp/app/dev-panel-setup";
+import { TOKEN_PARAM } from "../../src/request";
+import { cdp, errorsSince } from "./cdp";
 
 const CHROME =
   process.env.CHROME ??
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const DEV = process.argv.includes("--dev");
 const MARKER = "panel-check-zq7";
 const SCAN_WAIT_MS = 10_000;
 const RENDER_TIMEOUT_MS = 60_000;
+const SETTLE_MS = 5000;
+// In React's production builds (its error URLs); none of the page server's scripts the panel loads may carry it.
+const REACT_MARK = "https://react.dev/errors/";
 const MCP_APPS = {
   extensions: {
     "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
   },
 };
 
-async function bundle(file: string): Promise<string> {
-  const out = await Bun.build({
-    entrypoints: [path.join(import.meta.dir, file)],
-    target: "browser",
-    format: "esm",
-  });
-  if (!out.success) throw new AggregateError(out.logs, `bundle ${file}`);
-  return out.outputs[0]!.text();
-}
-
-const page = (script: string, setup = "") =>
-  `<!doctype html><html><head><meta charset="utf-8"></head><body>
-<script>${setup}</script><script type="module">${script.replaceAll("</script", String.raw`<\/script`)}</script>
-</body></html>`;
-
-type Cdp = {
-  send: (method: string, params?: object, sessionId?: string) => Promise<any>;
-  events: { method: string; params: any; sessionId?: string }[];
+type Scenario = {
+  name: string;
+  error?: PanelError;
+  // Responses replaced in the panel frame: URL substring → body.
+  replace?: Record<string, string>;
+  until: (text: string) => boolean;
 };
 
-async function cdp(port: number): Promise<Cdp> {
-  let version: { webSocketDebuggerUrl: string } | undefined;
-  for (let i = 0; i < 100 && !version; i++) {
-    version = await fetch(`http://127.0.0.1:${port}/json/version`).then(
-      (r) => r.json(),
-      () => {},
-    );
-    if (!version) await Bun.sleep(100);
-  }
-  if (!version) throw new Error("chrome debugging port did not open");
-  const ws = new WebSocket(version.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
-  let id = 0;
-  const pending = new Map<number, (v: any) => void>();
-  const events: Cdp["events"] = [];
-  ws.addEventListener("message", (e) => {
-    const msg = JSON.parse(String(e.data));
-    if (msg.id === undefined) {
-      events.push(msg);
-    } else {
-      pending.get(msg.id)?.(msg.result ?? msg);
-    }
-  });
-  return {
-    events,
-    send: (method, params = {}, sessionId) =>
-      new Promise((resolve) => {
-        const n = ++id;
-        pending.set(n, resolve);
-        ws.send(JSON.stringify({ id: n, method, params, sessionId }));
-      }),
-  };
-}
+type Seen = {
+  text: string;
+  host: { inits: number; resultsSent: number };
+  scripts: string[];
+  alertPosition?: string;
+};
 
 const home = tempHome();
 const cacheDir = mkdtempSync(path.join(os.tmpdir(), "n6k-vite-cache-"));
 const profile = mkdtempSync(path.join(os.tmpdir(), "n6k-chrome-"));
-const mcp = spawnMcp(home, [], { N6K_VITE_CACHE_DIR: cacheDir });
+const mcp = spawnMcp(home, DEV ? ["--dev"] : [], {
+  N6K_VITE_CACHE_DIR: cacheDir,
+});
 let chrome: ReturnType<typeof Bun.spawn> | undefined;
 let failed = false;
 const check = (ok: boolean, what: string) => {
@@ -91,50 +69,23 @@ const check = (ok: boolean, what: string) => {
 try {
   await mcp.init(MCP_APPS);
   // The bug needs Vite's startup dependency scan to finish before the panel loads.
-  await Bun.sleep(SCAN_WAIT_MS);
+  if (DEV) await Bun.sleep(SCAN_WAIT_MS);
   const set = await mcp.request("tools/call", {
     name: "set_page",
     arguments: {
       mdx: `# ${MARKER}\n\n::Slider[n]{label="N" min=1 max=10 default=5}\n\nValue {n}\n`,
     },
   });
-  const read = await mcp.request("resources/read", {
-    uri: "ui://n6k-serve/page",
-  });
-  const resource = read.result?.contents?.[0];
-  if (!set.result || !resource)
-    throw new Error("set_page or resources/read failed");
-  const csp = (resource._meta as { ui?: { csp?: unknown } } | undefined)?.ui
-    ?.csp;
-
-  const [hostJs, sandboxJs] = await Promise.all([
-    bundle("host.ts"),
-    bundle("sandbox.ts"),
-  ]);
-  const sandbox = Bun.serve({
-    port: 0,
-    fetch: () =>
-      new Response(page(sandboxJs), {
-        headers: { "content-type": "text/html" },
-      }),
-  });
-  const setup = {
-    sandboxUrl: `http://localhost:${sandbox.port}/`,
-    html: resource.text,
-    csp,
-    result: set.result,
+  const content = set.result?.structuredContent as
+    { page: string; url: string } | undefined;
+  if (!content) throw new Error("set_page failed");
+  const base = new URL("/", content.url).href;
+  const panelUrl = (error?: PanelError) => {
+    const url = new URL(DEV_PANEL_PATH, base);
+    url.searchParams.set("page", content.page);
+    if (error) url.searchParams.set("error", error);
+    return url.href;
   };
-  const host = Bun.serve({
-    port: 0,
-    fetch: () =>
-      new Response(
-        page(
-          hostJs,
-          `window.__setup = ${JSON.stringify(setup).replaceAll("<", String.raw`\u003c`)};`,
-        ),
-        { headers: { "content-type": "text/html" } },
-      ),
-  });
 
   const debugPort = 20_000 + Math.floor(Math.random() * 20_000);
   chrome = Bun.spawn(
@@ -143,109 +94,184 @@ try {
       "--headless=new",
       `--remote-debugging-port=${debugPort}`,
       `--user-data-dir=${profile}`,
-      "--disable-features=IsolateOrigins,site-per-process",
+      // The panel frame in the page's process, so one session sees both.
+      "--disable-features=IsolateOrigins,site-per-process,IsolateSandboxedIframes",
       "--no-first-run",
       "about:blank",
     ],
     { stdout: "ignore", stderr: "ignore" },
   );
   const c = await cdp(debugPort);
-  const hostUrl = `http://127.0.0.1:${host.port}/`;
-  const { targetId } = await c.send("Target.createTarget", {
-    url: "about:blank",
-  });
-  const { sessionId } = await c.send("Target.attachToTarget", {
-    targetId,
-    flatten: true,
-  });
-  await c.send("Runtime.enable", {}, sessionId);
-  // The sandbox origin runs in its own process: an "iframe" target, paused on attach
-  // so its console is captured from the start.
-  await c.send(
-    "Target.setAutoAttach",
-    { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
-    sessionId,
-  );
-  await c.send("Page.navigate", { url: hostUrl }, sessionId);
 
-  const sandboxSession = (): string | undefined =>
-    c.events.findLast(
-      (e) =>
-        e.method === "Target.attachedToTarget" &&
-        e.params.targetInfo.type === "iframe",
-    )?.params.sessionId;
-  for (let i = 0; i < 100 && !sandboxSession(); i++) await Bun.sleep(100);
-  const sandboxId = sandboxSession();
-  if (sandboxId) {
-    await c.send("Runtime.enable", {}, sandboxId);
-    await c.send("Log.enable", {}, sandboxId);
-    await c.send("Runtime.runIfWaitingForDebugger", {}, sandboxId);
+  async function newTab(): Promise<{ targetId: string; sessionId: string }> {
+    const { targetId } = await c.send("Target.createTarget", {
+      url: "about:blank",
+    });
+    const { sessionId } = await c.send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    await c.send("Runtime.enable", {}, sessionId);
+    await c.send("Log.enable", {}, sessionId);
+    return { targetId, sessionId };
   }
 
-  const innerText = async (): Promise<string | undefined> => {
-    const session = sandboxSession();
-    if (!session) return undefined;
-    const { frameTree } = await c.send("Page.getFrameTree", {}, session);
-    const inner = frameTree?.childFrames?.[0]?.frame;
-    if (!inner) return undefined;
-    const { executionContextId } = await c.send(
-      "Page.createIsolatedWorld",
-      { frameId: inner.id },
-      session,
-    );
-    const r = await c.send(
+  // The root token as ?token= leaves a session cookie in the profile for every later scenario.
+  const signIn = new URL(panelUrl());
+  signIn.searchParams.set(
+    TOKEN_PARAM,
+    rootHeader(home).authorization!.slice("Bearer ".length),
+  );
+  const first = await newTab();
+  await c.send("Page.navigate", { url: signIn.href }, first.sessionId);
+  await Bun.sleep(1000);
+  await c.send("Target.closeTarget", { targetId: first.targetId });
+
+  async function run(s: Scenario): Promise<Seen> {
+    const from = c.events.length;
+    const { targetId, sessionId } = await newTab();
+    const replace = Object.entries(s.replace ?? {});
+    if (replace.length > 0) {
+      c.on("Fetch.requestPaused", (params, at) => {
+        if (at !== sessionId) return;
+        const hit = replace.find(([part]) => params.request.url.includes(part));
+        void c.send(
+          hit ? "Fetch.fulfillRequest" : "Fetch.continueRequest",
+          hit
+            ? {
+                requestId: params.requestId,
+                responseCode: 200,
+                responseHeaders: [
+                  { name: "content-type", value: "application/json" },
+                  { name: "access-control-allow-origin", value: "*" },
+                  { name: "access-control-allow-headers", value: "*" },
+                ],
+                body: Buffer.from(hit[1]).toString("base64"),
+              }
+            : { requestId: params.requestId },
+          sessionId,
+        );
+      });
+      await c.send(
+        "Fetch.enable",
+        { patterns: replace.map(([part]) => ({ urlPattern: `*${part}*` })) },
+        sessionId,
+      );
+    }
+    await c.send("Page.navigate", { url: panelUrl(s.error) }, sessionId);
+
+    const inFrame = async (expression: string): Promise<any> => {
+      const { frameTree } = await c.send("Page.getFrameTree", {}, sessionId);
+      const inner = frameTree?.childFrames?.[0]?.frame;
+      if (!inner) return undefined;
+      const { executionContextId } = await c.send(
+        "Page.createIsolatedWorld",
+        { frameId: inner.id },
+        sessionId,
+      );
+      const r = await c.send(
+        "Runtime.evaluate",
+        { expression, contextId: executionContextId, returnByValue: true },
+        sessionId,
+      );
+      return r?.result?.value;
+    };
+    const text = async (): Promise<string> =>
+      (await inFrame("document.body?.innerText ?? ''")) ?? "";
+
+    for (const end = Date.now() + RENDER_TIMEOUT_MS; Date.now() < end;) {
+      if (s.until(await text())) break;
+      await Bun.sleep(500);
+    }
+    await Bun.sleep(SETTLE_MS);
+    const counts = await c.send(
       "Runtime.evaluate",
       {
-        expression: "document.body?.innerText ?? ''",
-        contextId: executionContextId,
+        expression: `JSON.stringify(globalThis[${JSON.stringify(DEV_HOST_COUNTS)}])`,
+        returnByValue: true,
       },
-      session,
+      sessionId,
     );
-    return r?.result?.value;
-  };
-
-  let text: string | undefined;
-  for (const end = Date.now() + RENDER_TIMEOUT_MS; Date.now() < end;) {
-    text = await innerText();
-    if (text?.includes(MARKER)) break;
-    await Bun.sleep(500);
+    const seen: Seen = {
+      text: await text(),
+      host: JSON.parse(counts.result.value),
+      alertPosition: await inFrame(
+        "(e => e && getComputedStyle(e).position)(document.querySelector('[role=alert]'))",
+      ),
+      scripts:
+        (await inFrame(
+          "performance.getEntriesByType('resource').filter(e => e.initiatorType === 'script' || e.name.endsWith('.js')).map(e => e.name)",
+        )) ?? [],
+    };
+    const errors = errorsSince(c, from, sessionId);
+    await c.send("Target.closeTarget", { targetId });
+    console.log(`-- ${s.name}: ${JSON.stringify(seen.text.slice(0, 120))}`);
+    if (errors.length > 0) console.log("console errors:\n" + errors.join("\n"));
+    return seen;
   }
-  await Bun.sleep(5000);
-  text = await innerText();
-  const hostState = await c.send(
-    "Runtime.evaluate",
-    { expression: "JSON.stringify(window.__host)", returnByValue: true },
-    sessionId,
-  );
-  const state = JSON.parse(hostState.result.value) as {
-    inits: number;
-    resultSent: number;
-    errors: string[];
-  };
-  const consoleErrors = c.events
-    .filter(
-      (e) =>
-        e.method === "Runtime.exceptionThrown" ||
-        (e.method === "Runtime.consoleAPICalled" &&
-          e.params.type === "error") ||
-        (e.method === "Log.entryAdded" && e.params.entry.level === "error"),
-    )
-    .map((e) =>
-      JSON.stringify(
-        e.params.exceptionDetails ?? e.params.entry ?? e.params.args,
-      ).slice(0, 400),
-    );
 
+  const shown = await run({ name: "page", until: (t) => t.includes(MARKER) });
+  check(shown.text.includes(MARKER), "page renders in the panel frame");
+  check(!shown.text.includes(LOADING_TEXT), "placeholder is gone");
   check(
-    text?.includes(MARKER) ?? false,
-    `page renders in the panel frame (${JSON.stringify(text?.slice(0, 80))})`,
+    shown.host.inits === 1,
+    `view initialized once (got ${shown.host.inits})`,
   );
-  check(state.inits === 1, `view initialized once (got ${state.inits})`);
-  check(state.resultSent === 1, "host delivered the tool result");
-  if (consoleErrors.length > 0)
-    console.log("console errors:\n" + consoleErrors.join("\n"));
-  host.stop();
-  sandbox.stop();
+  check(shown.host.resultsSent === 1, "host delivered the tool result");
+  const serverScripts = shown.scripts.filter((u) => u.startsWith(base));
+  const withReact: string[] = [];
+  for (const u of serverScripts) {
+    const res = await fetch(u);
+    const source = await res.text();
+    if (source.includes(REACT_MARK)) withReact.push(u);
+  }
+  check(
+    serverScripts.length > 0 && withReact.length === 0,
+    `only the loader's React runs (React in ${JSON.stringify(withReact)})`,
+  );
+
+  const waiting = await run({
+    name: "no tool result",
+    error: "no-result",
+    until: (t) => t.includes(LOADING_TEXT),
+  });
+  check(waiting.text.includes(LOADING_TEXT), "placeholder shows while waiting");
+
+  const empty = await run({
+    name: "tool result without a page",
+    error: "no-page",
+    until: (t) => t.includes(PANEL_ERROR_TITLE),
+  });
+  check(
+    empty.text.includes(PANEL_ERROR_TITLE),
+    "result without a page shows an error",
+  );
+  check(
+    empty.alertPosition === "fixed",
+    `the error is styled by the root CSS (position ${empty.alertPosition})`,
+  );
+
+  const broken = await run({
+    name: "client that does not load",
+    error: "bad-client",
+    until: (t) => t.includes(PANEL_ERROR_TITLE),
+  });
+  check(
+    broken.text.includes(PANEL_ERROR_TITLE),
+    "client load failure shows an error",
+  );
+
+  const crashed = await run({
+    name: "page that fails to render",
+    replace: {
+      "/_n6k/page/": JSON.stringify({ key: "x", aliases: [], layoutProps: {} }),
+    },
+    until: (t) => t.includes(PANEL_ERROR_TITLE),
+  });
+  check(
+    crashed.text.includes(PANEL_ERROR_TITLE),
+    "render failure shows an error",
+  );
 } catch (err) {
   check(false, String(err));
 } finally {

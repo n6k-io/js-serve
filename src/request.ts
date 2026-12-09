@@ -15,11 +15,25 @@ export const PAGE_ID = "n6k-page";
 // The page as data; gated like every route that carries the user's data.
 export const PAGE_PREFIX = "/_n6k/page/";
 
-// Sent over Vite's HMR channel with a page key when that page's file changes.
+// A page's reload stream (text/event-stream); gated like PAGE_PREFIX.
+export const EVENTS_PREFIX = "/_n6k/events/";
+
+// Sent on EVENTS_PREFIX when the page's file, or a file its CSS scans, changes.
 export const RELOAD_EVENT = "n6k:reload";
 
-// Marks the shell's inlined CSS, removed once the entry's own CSS import has applied.
+// A page's Tailwind CSS; gated like PAGE_PREFIX.
+export const CSS_PREFIX = "/_n6k/css/";
+export const ROOT_CSS_ATTR = "data-n6k-root";
+export const ROOT_CSS = `link[${ROOT_CSS_ATTR}]`;
+// The panel HTML names the root CSS here; the loader links it, so it never blocks the loader.
+export const ROOT_CSS_META = "n6k-root-css";
+
+// A module exporting start(key) for the page's client: the MCP panel imports it. Ungated: it carries no page content.
+export const START_PREFIX = "/_n6k/start/";
+
+// The page's CSS element: inlined by the server render, else filled by the client from CSS_PREFIX.
 export const SSR_STYLE_ATTR = "data-n6k-ssr";
+export const SSR_STYLE = `style[${SSR_STYLE_ATTR}]`;
 
 // Element holding the server render's summary, shown in Status.
 export const SUMMARY_ID = "n6k-ssr";
@@ -33,6 +47,6 @@ export type ServerRender = {
   error?: string;
 };
 
-// A page token (see auth.ts) in a request header, or the start URL's query.
+// A page token (see Auth) in a request header, or the start URL's query.
 export const TOKEN_HEADER = "x-n6k-token";
 export const TOKEN_PARAM = "token";
