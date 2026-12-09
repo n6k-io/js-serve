@@ -18,6 +18,12 @@ import type { Logger } from "./log";
 import { LoginRejected } from "./login-tokens";
 import { extensionUrl } from "./n6k-url";
 import { TextTransport } from "./remote-mcp";
+import {
+  RETRY_MAX_MS,
+  RETRY_MIN_MS,
+  type Failed,
+  type ServerState,
+} from "./server-state";
 
 import { messageOf } from "./errors";
 import type { Native } from "./native";
@@ -31,6 +37,10 @@ export type LoginHooks = {
   signInLink: (wsUrl: string) => Promise<string | undefined>;
   // Drops the server's stored logins; the names dropped.
   logout: (wsUrl: string) => Promise<string[]>;
+  // The issuer that signs in to the server, if it offers sign-in.
+  issuer?: (wsUrl: string) => Promise<string | undefined>;
+  // Differs once a stored login has changed.
+  stamp?: () => string;
 };
 
 // The extension URL a token secret applies to: the query is not part of it.
@@ -43,6 +53,7 @@ export class DataConnections {
   private readonly urls = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
   private readonly mcp = new Set<string>();
+  private readonly states = new Map<string, ServerState>();
   private texts: Texts = new Map();
 
   constructor(
@@ -50,6 +61,26 @@ export class DataConnections {
     private readonly log: Logger,
     private readonly logins: LoginHooks | undefined,
   ) {}
+
+  serverState(name: string): ServerState | undefined {
+    return this.states.get(name);
+  }
+
+  // Undefined once the server may be tried again.
+  private blocked(name: string): Failed | undefined {
+    const state = this.states.get(name);
+    if (state?.kind === "needs-sign-in") {
+      if (state.stamp !== undefined && state.stamp === this.logins?.stamp?.())
+        return state;
+      this.states.delete(name);
+      const url = this.urls.get(name);
+      if (url) this.logins?.forget(url);
+      return undefined;
+    }
+    if (state?.kind === "unreachable" && Date.now() < state.retryAt)
+      return state;
+    return undefined;
+  }
 
   db(): Promise<Created> {
     this.created ??= (async () => {
@@ -102,16 +133,27 @@ export class DataConnections {
   }
 
   // Before a token expires, so a redial of any connected server finds a fresh one.
-  // The servers whose token could not be refreshed, and why.
+  // The servers that are not connected, or whose token could not be refreshed, and why.
   async refreshTokens(): Promise<Record<string, string>> {
     const failed: Record<string, string> = {};
-    for (const [name, wsUrl] of this.urls)
+    for (const [name, wsUrl] of this.urls) {
+      const blocked = this.blocked(name);
+      if (blocked) {
+        failed[name] = blocked.error.message;
+        continue;
+      }
+      const stamp = this.logins?.stamp?.();
       try {
         await this.setToken(wsUrl);
       } catch (err) {
-        failed[name] = messageOf(err);
         this.log.warn({ server: name, err }, "token refresh failed");
+        if (err instanceof LoginRejected) {
+          const next = await this.failure(wsUrl, err, stamp);
+          this.states.set(name, next);
+          failed[name] = next.error.message;
+        } else failed[name] = messageOf(err);
       }
+    }
     return failed;
   }
 
@@ -156,30 +198,58 @@ export class DataConnections {
   }
 
   async connect(name: string, wsUrl: string): Promise<string> {
+    if (this.urls.get(name) !== wsUrl) this.states.delete(name);
     this.urls.set(name, wsUrl);
+    const blocked = this.blocked(name);
+    if (blocked) throw blocked.error;
+    const before = this.states.get(name);
+    const stamp = this.logins?.stamp?.();
     try {
-      await this.setToken(wsUrl);
-      return await this.dial(name, wsUrl);
+      const id = await this.dialSignedIn(name, wsUrl);
+      this.states.set(name, { kind: "connected" });
+      return id;
     } catch (err) {
-      if (!messageOf(err).includes(UNAUTHORIZED))
-        throw await this.explain(wsUrl, err);
-    }
-    // The login may have been stored or replaced since the token was read.
-    this.logins?.forget(wsUrl);
-    try {
-      await this.setToken(wsUrl);
-      return await this.dial(name, wsUrl);
-    } catch (err) {
-      throw await this.explain(wsUrl, err);
+      const next = await this.failure(wsUrl, err, stamp, before);
+      this.states.set(name, next);
+      throw next.error;
     }
   }
 
-  private async explain(wsUrl: string, err: unknown): Promise<DataError> {
+  private async dialSignedIn(name: string, wsUrl: string): Promise<string> {
+    try {
+      await this.setToken(wsUrl);
+      return await this.dial(name, wsUrl);
+    } catch (err) {
+      if (!messageOf(err).includes(UNAUTHORIZED)) throw err;
+    }
+    // The login may have been stored or replaced since the token was read.
+    this.logins?.forget(wsUrl);
+    await this.setToken(wsUrl);
+    return await this.dial(name, wsUrl);
+  }
+
+  // stamp: the stored logins as they were before the attempt.
+  private async failure(
+    wsUrl: string,
+    err: unknown,
+    stamp: string | undefined,
+    before?: ServerState,
+  ): Promise<Failed> {
     this.log.warn({ err, wsUrl }, "connect failed");
     const message = messageOf(err);
     const rejected = err instanceof LoginRejected;
-    if (!rejected && !message.includes(UNAUTHORIZED))
-      return new DataError(`connect to ${wsUrl} failed: ${message}`);
+    if (!rejected && !message.includes(UNAUTHORIZED)) {
+      const wait =
+        before?.kind === "unreachable"
+          ? Math.min(before.wait * 2, RETRY_MAX_MS)
+          : RETRY_MIN_MS;
+      return {
+        kind: "unreachable",
+        error: new DataError(`connect to ${wsUrl} failed: ${message}`),
+        retryAt: Date.now() + wait,
+        wait,
+      };
+    }
     const { host } = new URL(wsUrl);
     let link: string | undefined;
     let linkFailed = "";
@@ -195,7 +265,18 @@ export class DataConnections {
     const how = link
       ? `Ask the user to sign in, then retry; nothing needs restarting.\nSign in: ${link}\nOr run: n6kd auth login ${host}`
       : `Ask the user to run \`n6kd auth login ${host}\`, then retry; nothing needs restarting${linkFailed}.`;
-    return new DataError(`${host} needs a sign-in: ${why}. ${how}`);
+    let issuer: string | undefined;
+    try {
+      issuer = await this.logins?.issuer?.(wsUrl);
+    } catch (err) {
+      this.log.warn({ err, wsUrl }, "sign-in issuer lookup failed");
+    }
+    return {
+      kind: "needs-sign-in",
+      issuer,
+      stamp,
+      error: new DataError(`${host} needs a sign-in: ${why}. ${how}`),
+    };
   }
 
   private served(name: string, capabilities: unknown): void {
@@ -245,6 +326,7 @@ export class DataConnections {
     const id = this.ids.get(name);
     this.ids.delete(name);
     this.urls.delete(name);
+    this.states.delete(name);
     this.mcp.delete(name);
     if (id === undefined) return;
     void this.texts.get(id)?.close();

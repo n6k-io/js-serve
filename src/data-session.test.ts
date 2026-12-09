@@ -72,13 +72,16 @@ afterAll(() => {
 
 // A session on a config file of its own, reading logins `n6kd auth login` stores under home.
 function session(home = mkdtempSync(path.join(tmpdir(), "n6k-session-"))) {
-  const tokens = new LoginTokens(
-    new SavedLogins(secretDir({ HOME: home })),
-    QUIET,
-  );
+  const store = new SavedLogins(secretDir({ HOME: home }));
+  const tokens = new LoginTokens(store, QUIET);
   const file = path.join(home, "servers.yaml");
+  const reads = { n: 0 };
   const s = new DataSession(file, nativeOrReason(QUIET), QUIET, {
-    token: (url) => tokens.token(url),
+    stamp: () => store.stamp(),
+    token: (url) => {
+      reads.n++;
+      return tokens.token(url);
+    },
     forget: (url) => tokens.forget(url),
     signInLink: async () => {},
     logout: async (url) => [scopeOf(url)],
@@ -87,7 +90,7 @@ function session(home = mkdtempSync(path.join(tmpdir(), "n6k-session-"))) {
     s.stop();
     rmSync(home, { recursive: true, force: true });
   });
-  return { s, file, home };
+  return { s, file, home, reads };
 }
 
 const first = (csv: string) => csv.split("\n", 2)[1];
@@ -205,8 +208,15 @@ test.skipIf(!N6KD)(
   "a login stored while running is used without a restart",
   async () => {
     const locked = await n6kd(["-c", "SELECT 1", "--api-key", "k3y"]);
-    const { s, home } = session();
-    await expect(s.addServer("locked", locked.ws)).rejects.toThrow();
+    const { s, home, reads } = session();
+    await expect(s.addServer("locked", locked.ws)).rejects.toThrow(
+      "needs a sign-in",
+    );
+    const tried = reads.n;
+    await expect(s.addServer("locked", locked.ws)).rejects.toThrow(
+      "needs a sign-in",
+    );
+    expect(reads.n).toBe(tried);
 
     const login = Bun.spawn(
       [N6KD!, "auth", "login", "--server", locked.ws, "--api-key", "k3y"],

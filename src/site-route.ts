@@ -36,7 +36,11 @@ export async function serveSite(
     send(res, 200, resolved.body, html);
     return true;
   }
-  const signIns = await signInsNeeded(options, resolved.page.dataSources());
+  const signIns = await signInsNeeded(
+    data,
+    resolved.page.key,
+    resolved.page.dataSources(),
+  );
   if (signIns.length > 0) {
     send(res, 200, loginPage(signIns, resolved.page.key, url.href), html);
     return true;

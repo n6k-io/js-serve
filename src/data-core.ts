@@ -168,8 +168,22 @@ export class DataCore {
         Object.keys(failures).length === 0
           ? { key, at: Date.now() }
           : undefined;
-      return this.lookup(page, config, failures);
+      const found = await this.lookup(page, config, failures);
+      return { ...found, signIn: this.signIn(config, failures) };
     });
+  }
+
+  private signIn(
+    config: McpConfig,
+    failures: Record<string, string>,
+  ): Record<string, string> {
+    const issuers: Record<string, string> = {};
+    for (const alias of Object.keys(failures)) {
+      const state = this.conns.serverState(config.aliases[alias]!.server);
+      if (state?.kind === "needs-sign-in" && state.issuer)
+        issuers[alias] = state.issuer;
+    }
+    return issuers;
   }
 
   private async lookup(

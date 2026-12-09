@@ -43,22 +43,20 @@ async function checked(
   return undefined;
 }
 
-// A source that cannot be reached is left to fail on its own reads; only a
-// missing sign-in is reported.
+// One sign-in per server that needs one; a source that fails otherwise is left to fail on its own reads.
 export async function signInsNeeded(
-  options: ServeOptions,
+  data: ServerData,
+  key: string,
   sources: DataSources,
 ): Promise<SignIn[]> {
+  const { signIn = {} } = await data.engineFor(key, sources);
   const byServer = new Map<string, SignIn>();
-  await Promise.all(
-    Object.entries(sources.data).map(async ([alias, ws]) => {
-      if (sources.tokens[alias]) return;
-      const status = await checked(options, ws);
-      const server = scopeOf(ws);
-      if (status && !status.signedIn && !byServer.has(server))
-        byServer.set(server, { issuer: status.issuer, alias });
-    }),
-  );
+  for (const [alias, issuer] of Object.entries(signIn)) {
+    const ws = sources.data[alias];
+    if (ws === undefined || sources.tokens[alias]) continue;
+    const server = scopeOf(ws);
+    if (!byServer.has(server)) byServer.set(server, { issuer, alias });
+  }
   return [...byServer.values()];
 }
 
@@ -96,7 +94,7 @@ export function loginPage(
 
 export async function serveSignIns(
   site: Site,
-  options: ServeOptions,
+  data: ServerData,
   res: ServerResponse,
   pathname: string,
   refused: Refused,
@@ -105,7 +103,7 @@ export async function serveSignIns(
   if (refused(key)) return send(res, 403, REFUSED);
   const served = site.page(key);
   if (!served) return send(res, 404, `no page ${key}`);
-  const signIns = await signInsNeeded(options, served.dataSources());
+  const signIns = await signInsNeeded(data, key, served.dataSources());
   send(res, 200, JSON.stringify(signIns), {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",

@@ -190,7 +190,7 @@ function routes(
     const route = keyed.find(([prefix]) => pathname.startsWith(prefix));
     if (route) return route[1](res, pathname.slice(route[0].length), check);
     if (pathname.startsWith(SIGN_IN_PREFIX))
-      return serveSignIns(site, options, res, pathname, check);
+      return serveSignIns(site, data, res, pathname, check);
     if (pathname.startsWith(STATUS_PREFIX))
       return serveStatus(site, options, data, res, pathname, check);
     if (pathname.startsWith(QUERY_PREFIX))

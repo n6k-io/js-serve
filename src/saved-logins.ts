@@ -1,3 +1,5 @@
+import { readdirSync, statSync } from "node:fs";
+import path from "node:path";
 import { secretDir } from "./paths";
 import { openInstance, sql } from "./data-duckdb";
 import { loadNative, type Native } from "./native";
@@ -70,6 +72,27 @@ export class SavedLogins {
       conn.disconnectSync();
       instance.closeSync();
     }
+  }
+
+  // Changes whenever a login is stored, replaced or dropped, by any process; read from the files alone.
+  stamp(): string {
+    let files: string[];
+    try {
+      files = readdirSync(this.dir).filter((f) => f.startsWith("n6kd_"));
+    } catch {
+      return "";
+    }
+    return files
+      .toSorted()
+      .map((f) => {
+        try {
+          const { mtimeMs, size } = statSync(path.join(this.dir, f));
+          return `${f}:${mtimeMs}:${size}`;
+        } catch {
+          return "";
+        }
+      })
+      .join("\n");
   }
 
   names(): Promise<string[]> {

@@ -71,6 +71,8 @@ export async function runPageServer(
       tokens.forget(url);
       return saved.remove(scopeOf(url));
     },
+    issuer: (url: string) => logins.status(url).then((s) => s?.issuer),
+    stamp: () => saved.stamp(),
     signInLink: async (url: string) => {
       if (!(await logins.status(url))) return;
       const host = scopeOf(url);

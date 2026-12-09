@@ -22,6 +22,7 @@ import {
   serveLogout,
   signInsNeeded,
 } from "./sign-in-route";
+import type { ServerData } from "./server-data";
 import { fakeRes } from "./test-kit";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
@@ -111,27 +112,29 @@ test("logout route signs out on POST only", async () => {
   expect(calls).toBe(1);
 });
 
+const lookup = (signIn: Record<string, string>): ServerData => ({
+  engineFor: async () => ({ engine: undefined, failures: {}, signIn }),
+  stop: () => {},
+});
+
 test("a page that needs sign-in asks for one login per server", async () => {
   const signIns = await signInsNeeded(
-    options({
-      signIn: (url) =>
-        url === "ws://down/ws"
-          ? Promise.reject(new Error("unreachable"))
-          : Promise.resolve({
-              issuer: `http://idp/${new URL(url).host}`,
-              signedIn: url === "ws://in/ws",
-            }),
+    lookup({
+      a: "http://idp/one",
+      b: "http://idp/one",
+      c: "http://idp/two",
+      keyed: "http://idp/keyed",
     }),
+    "p",
     {
       data: {
         a: "ws://one/ws",
         b: "ws://one/ws",
         c: "ws://two/ws",
         in: "ws://in/ws",
-        down: "ws://down/ws",
         keyed: "ws://keyed/ws",
       },
-      tokens: { a: "", b: "", c: "", in: "", down: "", keyed: "k" },
+      tokens: { a: "", b: "", c: "", in: "", keyed: "k" },
     },
   );
   expect(signIns.map((s) => s.issuer).toSorted()).toEqual([
@@ -140,11 +143,11 @@ test("a page that needs sign-in asks for one login per server", async () => {
   ]);
 });
 
-test("an unreachable source asks for no sign-in", async () => {
-  const signIns = await signInsNeeded(
-    options({ signIn: () => Promise.reject(new Error("unreachable")) }),
-    { data: { a: "ws://down/ws" }, tokens: { a: "" } },
-  );
+test("a source that fails without needing sign-in asks for none", async () => {
+  const signIns = await signInsNeeded(lookup({}), "p", {
+    data: { a: "ws://down/ws" },
+    tokens: { a: "" },
+  });
   expect(signIns).toEqual([]);
 });
 
