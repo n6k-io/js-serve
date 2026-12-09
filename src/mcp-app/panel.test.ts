@@ -1,6 +1,9 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import type { Subprocess } from "bun";
 import { rmSync } from "node:fs";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { pino } from "pino";
+import { createMcp } from "../mcp";
 import {
   listening,
   setReply,
@@ -11,11 +14,13 @@ import {
   type Mcp,
   tokenHeader,
 } from "../mcp-harness";
+import type { PageServerClient } from "../page-server-client";
 import { QUERY_PREFIX, httpConnection } from "../query-wire";
 import { FAKE_BASE as BASE, MCP_APPS, fakePages, mcpClient } from "../test-kit";
 
 const PANEL_URI = "ui://n6k-serve/page";
 const ORIGIN = { Origin: "https://abc.claudemcpcontent.com" };
+const BASE = "http://127.0.0.1:4321/";
 const N6KD = Bun.which("n6kd");
 const PORT = 20_000 + Math.floor(Math.random() * 20_000);
 
