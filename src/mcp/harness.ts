@@ -3,7 +3,7 @@ import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tokenFile } from "../auth/auth";
 import { TOKEN_HEADER, TOKEN_PARAM } from "../request";
-import { mcpConfigFile, mcpPagesDir, mcpStateDir } from "../paths";
+import { mcpStateDir } from "../paths";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 
