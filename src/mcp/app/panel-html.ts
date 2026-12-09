@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { PANEL_LOADER } from "../../paths";
 import { codeOf } from "../../errors";
+import {
+  LOADING_MARKUP,
+  PANEL_MESSAGE_CSS,
+  STATUS_ID,
+} from "../../render/panel-message";
 
 async function builtLoader(): Promise<string> {
   try {
@@ -27,8 +32,10 @@ export function panelHtml(dev: boolean): Promise<string> {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>${PANEL_MESSAGE_CSS}</style>
   </head>
   <body>
+    <div id="${STATUS_ID}">${LOADING_MARKUP}</div>
     <div id="root"></div>
     <script type="module">${loader.replaceAll("</script", String.raw`<\/script`)}</script>
   </body>

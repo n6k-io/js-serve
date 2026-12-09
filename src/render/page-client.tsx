@@ -1,3 +1,4 @@
+import { Component, type ReactNode } from "react";
 import {
   createRoot,
   hydrateRoot,
@@ -5,6 +6,8 @@ import {
 } from "react-dom/client";
 import { hydrate, type DehydratedState } from "@tanstack/react-query";
 import Root from "./root";
+import { PanelMessage } from "./panel-message";
+import { PANEL_FLAG } from "../mcp/app/panel-flag";
 import { newQueryClient } from "../data/query-client";
 import { serverUrl, viewHeaders } from "./page-origin";
 import { PageView, type Layout, type PageJson } from "./page-view";
@@ -56,13 +59,18 @@ async function applyCss(key: string): Promise<void> {
 }
 
 // Calls onReload for each reload event, and on each reconnect, since events may have been missed.
-async function onReloads(key: string, onReload: () => void): Promise<never> {
+async function onReloads(
+  key: string,
+  onReload: () => void,
+  signal: AbortSignal,
+): Promise<void> {
   const url = serverUrl(EVENTS_PREFIX + encodeURIComponent(key));
-  for (let connected = false; ;) {
+  for (let connected = false; !signal.aborted;) {
     try {
       const res = await fetch(url, {
         cache: "no-store",
         headers: viewHeaders(),
+        signal,
       });
       if (!res.ok || !res.body) throw new Error(`${res.status}`);
       if (connected) onReload();
@@ -97,41 +105,119 @@ const onRecoverableError = (error: unknown) => {
     reportError(error);
 };
 
+type BoundaryProps = {
+  version: number;
+  // Called once the render it was passed with is committed.
+  onCommit?: () => void;
+  children: ReactNode;
+};
+
+// Renders the styled error in place of a page whose Root, Layout or view throws.
+// A new `version` (the next save) renders the page again. Adds no element, so
+// the server render's useId values still match on hydration.
+class PageBoundary extends Component<
+  BoundaryProps,
+  { error?: Error; version: number }
+> {
+  override state: { error?: Error; version: number } = {
+    version: this.props.version,
+  };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  static getDerivedStateFromProps(
+    props: { version: number },
+    state: { version: number },
+  ) {
+    return props.version === state.version
+      ? null
+      : { error: undefined, version: props.version };
+  }
+
+  override componentDidMount() {
+    this.props.onCommit?.();
+  }
+
+  override componentDidUpdate() {
+    this.props.onCommit?.();
+  }
+
+  override render() {
+    const { error } = this.state;
+    return error ? (
+      <PanelMessage detail={error.message} />
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+// The panel keeps one React root across the pages it shows.
+let panelMount: { root: ReactRoot; stop: AbortController } | undefined;
+
 // Renders the page from the server render's embedded data, or fetches it
-// (the MCP panel has no server render). A save re-renders in place, or reloads
-// the document when the page's aliases changed.
+// (the MCP panel has no server render), and resolves once it is committed. A
+// save re-renders in place; when the page's aliases changed the browser
+// reloads the document and the panel remounts Root.
 export async function mount(key: string, Layout: Layout): Promise<void> {
-  const client = newQueryClient();
+  const panel = Reflect.has(globalThis, PANEL_FLAG);
+  let client = newQueryClient();
   const state = embedded<DehydratedState>(STATE_ID);
   if (state !== undefined) hydrate(client, state);
   const css = document.querySelector(SSR_STYLE) ? undefined : applyCss(key);
   let data = embedded<PageJson>(PAGE_ID) ?? (await fetchPage(key));
   await css;
-  const tree = (page: PageJson) => (
-    <Root page={key} aliases={page.aliases} client={client}>
-      <PageView data={page} Layout={Layout} />
-    </Root>
+  let version = 0;
+  const tree = (page: PageJson, onCommit?: () => void) => (
+    <PageBoundary version={version} onCommit={onCommit}>
+      <Root
+        // Root opens its data connections for the aliases it starts with.
+        key={[key, ...page.aliases].join("\n")}
+        page={key}
+        aliases={page.aliases}
+        client={client}
+      >
+        <PageView data={page} Layout={Layout} />
+      </Root>
+    </PageBoundary>
   );
   const container = document.querySelector("#root");
   if (!container) throw new Error("n6k: no #root");
+  const stop = new AbortController();
   let root: ReactRoot;
-  if (container.hasChildNodes())
-    root = hydrateRoot(container, tree(data), { onRecoverableError });
-  else {
-    root = createRoot(container);
-    root.render(tree(data));
-  }
+  await new Promise<void>((committed) => {
+    if (panel) {
+      panelMount?.stop.abort();
+      root = panelMount?.root ?? createRoot(container);
+      panelMount = { root, stop };
+      root.render(tree(data, committed));
+    } else if (container.hasChildNodes()) {
+      root = hydrateRoot(container, tree(data, committed), {
+        onRecoverableError,
+      });
+    } else {
+      root = createRoot(container);
+      root.render(tree(data, committed));
+    }
+  });
   const reload = async () => {
     const [next] = await Promise.all([fetchPage(key), applyCss(key)]);
-    // Root opens its data connections for the aliases it starts with.
-    if (next.aliases.join("\n") === data.aliases.join("\n")) {
-      root.render(tree(next));
-    } else {
-      location.reload();
+    if (stop.signal.aborted) return;
+    if (next.aliases.join("\n") !== data.aliases.join("\n")) {
+      if (!panel) return location.reload();
+      client = newQueryClient();
     }
+    version++;
     data = next;
+    root.render(tree(next));
   };
-  void onReloads(key, () => {
-    reload().catch(reportError);
-  });
+  void onReloads(
+    key,
+    () => {
+      reload().catch(reportError);
+    },
+    stop.signal,
+  );
 }

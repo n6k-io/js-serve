@@ -45,6 +45,13 @@ export function clientEntry(entries: ClientEntries, layout: string): string {
   return url;
 }
 
+// Sets the React the built client takes from globalThis; the MCP panel's loader sets its own.
+export function reactEntry(entries: ClientEntries): string {
+  const url = entries.get(path.join(RENDER_DIR, "client", "react.ts"));
+  if (!url) throw new Error("no built client react entry");
+  return url;
+}
+
 // Cached as immutable: entry and chunk names carry a content hash; manifest.json does not.
 export function serveClient(res: ServerResponse, pathname: string): boolean {
   if (!pathname.startsWith(CLIENT_PREFIX)) return false;

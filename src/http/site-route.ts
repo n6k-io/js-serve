@@ -11,7 +11,7 @@ import { loginPage, signInsNeeded, tokenPage } from "../auth/sign-in-route";
 import { shell, withServerRender } from "../render/ssr";
 import { builtModules, type SsrLoader } from "../render/ssr-modules";
 import type { ServerData } from "../data/server-data";
-import { clientEntry, type ClientEntries } from "./client-route";
+import { clientEntry, reactEntry, type ClientEntries } from "./client-route";
 
 // How a page's HTML is made: its shell with the client script, and the modules its server render runs.
 export type PageRender = {
@@ -30,7 +30,8 @@ export function builtRender(entries: ClientEntries): PageRender {
     shell: async (_pathname, page) =>
       shell(
         page,
-        `<script type="module">import { start } from ${scriptJson(clientEntry(entries, page.layout))};
+        `<script type="module">import ${scriptJson(reactEntry(entries))};
+import { start } from ${scriptJson(clientEntry(entries, page.layout))};
 start(${scriptJson(page.key)});</script>`,
       ),
     start: (layout) =>

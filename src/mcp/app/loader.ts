@@ -8,11 +8,19 @@ import {
   signInMarkup,
   type SignIn,
 } from "../../auth/sign-in";
+import { createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { PANEL_FLAG, PANEL_SIGN_OUT } from "./panel-flag";
 import { messageOf } from "../../errors";
+import { provideReact } from "../../render/react-global";
+import { Loading, PanelMessage, STATUS_ID } from "../../render/panel-message";
 
 const SIGN_IN_POLL_MS = 2000;
 const OVERLAY_ID = "n6k-sign-in";
+// How long the panel waits for a tool result, and for a signed-in page to render.
+const WAIT_MS = 60_000;
+
+provideReact();
 
 const app = new App(
   { name: "n6k-serve", version: "1" },
@@ -23,15 +31,14 @@ let shown = 0;
 
 type Shown = { base: string; page: string; token: string; turn: number };
 
-function root(): HTMLElement {
-  const el = document.querySelector<HTMLElement>("#root");
-  if (!el) throw new Error("n6k: no #root");
-  return el;
-}
+const statusElement = document.querySelector(`#${STATUS_ID}`);
+if (!statusElement) throw new Error(`n6k: no #${STATUS_ID}`);
+// Over #root, which the page's React owns: the placeholder, an error, or nothing.
+const status = createRoot(statusElement);
 
-function fail(message: string): void {
+function fail(detail: string): void {
   hideSignIn();
-  root().textContent = message;
+  status.render(createElement(PanelMessage, { detail }));
 }
 
 function stringField(content: unknown, key: string): string | undefined {
@@ -109,17 +116,22 @@ async function signOut(at: Shown): Promise<void> {
 
 app.ontoolresult = async (result) => {
   const turn = ++shown;
+  const current = () => turn === shown;
+  if (turn > 1) status.render(createElement(Loading));
   const content = result.structuredContent;
   const client = stringField(content, "client");
   const page = stringField(content, "page");
   const url = stringField(content, "url");
   const token = stringField(content, "token");
   if (!client || page === undefined || url === undefined || token === undefined)
-    return fail("n6k: no page in tool result");
+    return fail("The tool result carries no page.");
   const at: Shown = { base: new URL("/", url).href, page, token, turn };
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (!(await whenSignedIn(at))) return;
-    root().textContent = "";
+    timer = setTimeout(() => {
+      if (current()) fail(`The page did not load within ${WAIT_MS / 1000}s.`);
+    }, WAIT_MS);
     Object.assign(globalThis, {
       [PANEL_FLAG]: token,
       [PANEL_SIGN_OUT]: () => signOut(at),
@@ -128,11 +140,23 @@ app.ontoolresult = async (result) => {
       await import(/* @vite-ignore */ client),
       "start",
     );
+    if (!current()) return;
     if (typeof start !== "function") throw new Error(`${client}: no start`);
     await start(page);
+    if (current()) status.render(null);
   } catch (err) {
-    fail(`n6k: ${messageOf(err)}`);
+    if (current()) fail(messageOf(err));
+  } finally {
+    clearTimeout(timer);
   }
 };
 
-void app.connect();
+setTimeout(() => {
+  if (shown === 0) fail("No page arrived from the host.");
+}, WAIT_MS);
+
+try {
+  await app.connect();
+} catch (err) {
+  fail(`Could not connect to the host: ${messageOf(err)}`);
+}
