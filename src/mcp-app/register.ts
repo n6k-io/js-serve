@@ -96,6 +96,11 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient) {
               preferredDisplayMode: "fullscreen",
               csp: panelCsp(await pages.baseUrl()),
             },
+            "openai/ui": {
+              permissions: { loopbackNetwork: {} },
+              availableDisplayModes: ["inline", "fullscreen"],
+              preferredDisplayMode: "fullscreen",
+            },
           },
         },
       ],

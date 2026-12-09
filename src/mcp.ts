@@ -32,13 +32,12 @@ function text(value: unknown) {
   };
 }
 
-export function startMcp(
+export function createMcp(
   pages: PageServerClient,
   version: string,
-  onClose: () => void,
   log: Logger,
   app: boolean | undefined,
-): () => Promise<void> {
+): { mcp: McpServer; sync: () => Promise<void> } {
   const mcp = new McpServer(
     { name: "n6k-serve", version },
     {
@@ -173,7 +172,17 @@ export function startMcp(
   );
 
   const sync = registerData(mcp, pages, log);
+  return { mcp, sync };
+}
 
+export function startMcp(
+  pages: PageServerClient,
+  version: string,
+  onClose: () => void,
+  log: Logger,
+  app: boolean | undefined,
+): () => Promise<void> {
+  const { mcp, sync } = createMcp(pages, version, log, app);
   const transport = new StdioServerTransport();
   // eslint-disable-next-line unicorn/prefer-add-event-listener -- Transport has no addEventListener
   transport.onclose = onClose;

@@ -14,7 +14,6 @@
     "n6k-serve": "src/cli.ts"
   },
   "exports": {
-    "./chrome": "./src/chrome/index.ts",
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -37,7 +36,7 @@
     "@n6k.io/build": "^0.8.1",
     "@n6k.io/db": "^0.13.9",
     "@n6k.io/runtime": "^0.2.0",
-    "@n6k.io/ui": "^0.11.2",
+    "@n6k.io/ui": "^0.11.3",
     "@tailwindcss/node": "^4.3.5",
     "@tailwindcss/oxide": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",

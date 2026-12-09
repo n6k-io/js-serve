@@ -98,7 +98,7 @@ export async function runPageServer(
         );
   const site = new PageStore(
     options.pagesDir ?? "pages",
-    options.layout ?? DEFAULT_LAYOUT,
+    DEFAULT_LAYOUT,
     (key) => reloadPage(server, key),
     () => session.sources(),
   );
@@ -286,7 +286,6 @@ export async function runPageServer(
         started: Date.now(),
         config: options.config,
         pagesDir: site.dir,
-        layout: options.layout ?? DEFAULT_LAYOUT,
       }),
       { mode: 0o600 },
     );

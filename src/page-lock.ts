@@ -23,7 +23,6 @@ export type LockInfo = {
   started?: number;
   config?: string;
   pagesDir?: string;
-  layout?: string;
 };
 
 export function readLock(file = LOCK): LockInfo | undefined {

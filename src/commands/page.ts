@@ -37,10 +37,8 @@ export function registerPage(program: Command): void {
   withDataFlags(withServerFlags(program.command("page")))
     .description("serve one .mdx page")
     .argument("<page.mdx>")
-    .option("--layout <module>", "layout component, imported like a JS import")
     .action(async (arg: string, flags: ServerFlags & DataFlags) => {
-      const options = serveOptions(flags);
-      await servePage(arg, flags, options, options.layout ?? DEFAULT_LAYOUT);
+      await servePage(arg, flags, serveOptions(flags), DEFAULT_LAYOUT);
     });
 
   withDataFlags(withServerFlags(program.command("sql")))

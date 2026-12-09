@@ -16,7 +16,7 @@ import { PagesError } from "./pages";
 import { SRC_DIR, STATE_DIR } from "./paths";
 import type { ServeOptions } from "./server";
 
-type Optional = "started" | "config" | "pagesDir" | "layout" | "protocol";
+type Optional = "started" | "config" | "pagesDir" | "protocol";
 export type Running = Required<Omit<LockInfo, Optional>> &
   Pick<LockInfo, Optional>;
 
@@ -109,7 +109,6 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
       ...(options.pagesDir === undefined
         ? []
         : ["--pages-dir", options.pagesDir]),
-      ...(options.layout === undefined ? [] : ["--layout", options.layout]),
     ],
     { detached: true, stdio: ["ignore", log, log] },
   );
@@ -209,7 +208,6 @@ function optionsOf(lock: Running, defaults: ServeOptions): ServeOptions {
     port: lock.port,
     ...(lock.config !== undefined && { config: lock.config }),
     ...(lock.pagesDir !== undefined && { pagesDir: lock.pagesDir }),
-    ...(lock.layout !== undefined && { layout: lock.layout }),
   };
 }
 

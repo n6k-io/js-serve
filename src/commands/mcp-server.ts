@@ -35,7 +35,6 @@ function describe(lock: Running, clients?: string): string[] {
     ["config", lock.config ?? "unknown"],
     ["log", SERVER_LOG],
     ["pages", lock.pagesDir ?? "unknown"],
-    ["layout", lock.layout ?? "unknown"],
   ];
   if (clients !== undefined) rows.push(["clients", clients]);
   return rows.map(([k, v]) => `${k.padEnd(8)} ${v}`);

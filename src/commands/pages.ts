@@ -56,10 +56,6 @@ export function registerPages(program: Command, ctx: Context): void {
     .option("--no-ssr", "serve pages without server rendering")
     .option("--pages-dir <dir>", "directory of .mdx pages (default: ./pages)")
     .option("--config <file>", "data servers and aliases (default: none)")
-    .option(
-      "--layout <module>",
-      "layout component for every page, imported like a JS import",
-    )
     .option("--log <file>", "append JSON log lines here (default: stderr)")
     .option(
       "--lock <file>",
