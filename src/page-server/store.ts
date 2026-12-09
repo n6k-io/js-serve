@@ -8,25 +8,13 @@ import {
 } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { parse as parseYaml } from "yaml";
-import { FAVICON, sourceUrl } from "../http/files-route";
+import { sourceUrl } from "../http/files-route";
 import { PagesError, name } from "./pages";
-import { escapeHtml } from "../auth/sign-in";
 import type { ServedPage, Site } from "../http/server";
 import type { DataSources } from "../render/vite-plugin";
 import { watchDir } from "./watch";
 
 const FRONTMATTER = /^---\s*\n([\s\S]*?)---\s*\n/;
-
-function listing(pages: string[]): string {
-  const items = pages.map(
-    (page) => `<li><a href="/${page}/">${escapeHtml(page)}</a></li>`,
-  );
-  return `<!doctype html>
-<html lang="en">
-  <head><meta charset="utf-8" /><title>n6k-serve</title>${FAVICON}</head>
-  <body><ul>${items.join("")}</ul></body>
-</html>`;
-}
 
 function frontmatter(content: string): Record<string, unknown> {
   const match = FRONTMATTER.exec(content);
@@ -69,7 +57,7 @@ export class PageStore implements Site {
     private readonly onChange: (key: string) => void,
     private readonly sources: () => DataSources,
   ) {
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
     for (const file of readdirSync(dir)) {
       const page = PAGE_FILE.exec(file)?.[1];
       if (page !== undefined) this.load(page);
@@ -79,7 +67,7 @@ export class PageStore implements Site {
 
   resolve: Site["resolve"] = (pathname) => {
     if (pathname === "/")
-      return { kind: "html", body: listing([...this.entries.keys()]) };
+      return { kind: "listing", pages: [...this.entries.keys()] };
     const [, page, ...rest] = pathname.split("/");
     const entry = this.entries.get(page);
     if (!entry) return;
@@ -141,7 +129,7 @@ export class PageStore implements Site {
     name(page, "page");
     checkNoAttach(content);
     const existed = this.entries.has(page);
-    await writeFile(this.fileOf(page), content);
+    await writeFile(this.fileOf(page), content, { mode: 0o600 });
     const served = this.entries.get(page) ?? this.load(page);
     this.retitle(served, content);
     if (existed) this.onChange(page);

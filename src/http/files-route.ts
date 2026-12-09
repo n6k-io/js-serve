@@ -8,7 +8,6 @@ import { REFUSED } from "../auth/auth";
 import { send, type Refused, type Site } from "./server";
 
 export const SOURCE_PREFIX = "/_n6k/source/";
-export const FAVICON = '<link rel="icon" href="/favicon.ico" />';
 const FAVICON_FILE = path.join(SRC_DIR, "http", "favicon.ico");
 const FONT_DIR = "/files/";
 

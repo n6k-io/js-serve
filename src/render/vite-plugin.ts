@@ -26,21 +26,6 @@ export type PageSource = {
   dataSources: () => DataSources;
 };
 
-const ENTRY = "\0n6k-entry:";
-
-export function entryUrl(key: string): string {
-  return `/@id/${(ENTRY + encodeURIComponent(key)).replace("\0", "__x00__")}`;
-}
-
-// Carries no page content: the page itself is gated data (PAGE_PREFIX) and
-// this module is served to anyone.
-function entryModule(page: PageSource): string {
-  return `import Layout from ${JSON.stringify(page.layout)};
-import { mount } from ${JSON.stringify(path.join(RENDER_DIR, "page-client.tsx"))};
-void mount(${JSON.stringify(page.key)}, Layout);
-`;
-}
-
 // Pages live outside SERVE_ROOT and may lack their own node_modules; bare
 // imports retry from RENDER_DIR.
 function resolveFallback(): Plugin {
@@ -63,22 +48,9 @@ function resolveFallback(): Plugin {
 }
 
 // cssChanged gets each changed file after its CSS is invalidated.
-function pages(
-  page: (key: string) => PageSource | undefined,
-  cssChanged: (file: string) => void,
-): Plugin {
+function pageCssUpdates(cssChanged: (file: string) => void): Plugin {
   return {
-    name: "n6k-pages",
-    resolveId(source) {
-      if (source.startsWith(ENTRY)) return source;
-    },
-    load(id) {
-      if (!id.startsWith(ENTRY)) return;
-      const key = decodeURIComponent(id.slice(ENTRY.length));
-      const found = page(key);
-      if (!found) throw new Error(`no page ${JSON.stringify(key)}`);
-      return entryModule(found);
-    },
+    name: "n6k-page-css",
     hotUpdate({ file }) {
       if (this.environment.name !== "client") return;
       invalidateCss(file);
@@ -103,15 +75,24 @@ export const N6K_OPTIMIZE_DEPS = {
     "react",
     "react-dom/client",
     "react/jsx-dev-runtime",
-    "shiki",
+    "shiki/core",
+    "shiki/engine/javascript",
+    "shiki/langs/mdx.mjs",
+    "shiki/langs/tsx.mjs",
+    "shiki/langs/python.mjs",
+    "shiki/themes/github-light.mjs",
     "@tanstack/react-query",
     "lucide-react",
   ],
 };
 
 export function n6kServePlugins(
-  page: (key: string) => PageSource | undefined,
   cssChanged: (file: string) => void,
 ): PluginOption[] {
-  return [resolveFallback(), pages(page, cssChanged), react(), tailwindcss()];
+  return [
+    resolveFallback(),
+    pageCssUpdates(cssChanged),
+    react(),
+    tailwindcss(),
+  ];
 }

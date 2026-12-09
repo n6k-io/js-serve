@@ -3,7 +3,8 @@ export const INSTRUCTIONS = `n6k-serve renders MDX pages with live data.
 Pages
 - set_page(mdx) adds a page and returns its id; set_page(mdx, page=id) replaces it. A \`title:\` in the frontmatter names the page. Its description says how the user sees it. Pages persist across restarts.
 - Every @n6k.io/ui component and control is in scope without imports. Find them with search_components and read props with describe_component.
-- Pages cannot import. Expressions are interpreted: they can use control values, \`export const\` helpers declared in the page, and Math, Array, String, Number, JSON and Date.
+- Pages cannot import. Expressions are interpreted: they can use control values, \`export const\` values declared in the page, and Math, Array, String, Number, JSON and Date.
+- Pages cannot define or call functions, arrow functions included. To reuse SQL, declare it with the control variables it needs: export const base = \`SELECT … WHERE region = '\${region}'\`.
 
 Data
 - Data comes from n6k servers in a shared config: list_servers, add_server and remove_server manage them; list_catalogs lists what each serves.

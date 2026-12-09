@@ -11,7 +11,8 @@ import { OidcLogins } from "../auth/oidc";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
 import { stderrLog } from "../log";
 import { SavedLogins, scopeOf } from "../auth/saved-logins";
-import { AUTH_PREFIX, CALLBACK_PATH } from "../auth/sign-in";
+import { CALLBACK_PATH } from "../auth/sign-in";
+import { SignInLinks } from "../auth/sign-in-links";
 import { nativeOrReason } from "../native";
 import {
   startServer,
@@ -127,8 +128,7 @@ async function servePage(
   };
   const log = stderrLog("page");
   const tokens = new LoginTokens(saved, log);
-  // Only hosts a sign-in link was handed out for: the route takes no token.
-  const signInUrls = new Map<string, string>();
+  const signInLinks = new SignInLinks();
   // A token given in --data, else the stored login.
   const tokenFor = (url: string) =>
     Object.values(data).find((s) => s.url === url && s.token !== "")?.token;
@@ -143,9 +143,7 @@ async function servePage(
       stamp: () => saved.stamp(),
       signInLink: async (url) => {
         if (!(await logins.status(url))) return;
-        const host = scopeOf(url);
-        signInUrls.set(host, url);
-        return new URL(AUTH_PREFIX + host, server.url).href;
+        return signInLinks.link(url, server.url);
       },
       logout: async (url) => {
         tokens.forget(url);
@@ -167,11 +165,7 @@ async function servePage(
       if (!source) throw new Error(`no source ${alias}`);
       return logins.start(source.url, redirectUri(), returnTo);
     },
-    loginHost: async (host) => {
-      const url = signInUrls.get(host);
-      if (!url) throw new Error(`no sign-in was asked for ${host}`);
-      return logins.start(url, redirectUri());
-    },
+    loginHost: async (id) => logins.start(signInLinks.url(id), redirectUri()),
   });
 
   console.error(`n6k-serve ${server.url}?${TOKEN_PARAM}=${auth.root}`);

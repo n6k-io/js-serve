@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import { SERVE_ROOT } from "../paths";
 import { ANY_PAGE } from "../auth/auth";
@@ -9,58 +10,73 @@ import {
   type Serving,
   type Site,
 } from "./server";
-import { loginPage, signInsNeeded, tokenPage } from "../auth/sign-in-route";
-import { shell, withServerRender } from "../render/ssr";
+import { createElement } from "react";
+import {
+  docPage,
+  loginPage,
+  signInsNeeded,
+  tokenPage,
+} from "../auth/sign-in-route";
+import { PageListView } from "../auth/sign-in-view";
+import { withServerRender } from "../render/ssr";
 import { builtModules, type SsrLoader } from "../render/ssr-modules";
 import type { ServerData } from "../data/server-data";
+import { clientEntry, type ClientEntries } from "./client-route";
 import {
-  clientEntry,
-  reactEntry,
-  rootCssEntry,
-  type ClientEntries,
-} from "./client-route";
+  builtHtml,
+  fillHtml,
+  layoutHtml,
+  pageHead,
+  type Fills,
+  type HtmlName,
+} from "../render/html";
+import { codeOf } from "../errors";
 
-// How a page's HTML is made: its shell with the client script, and the modules its server render runs.
+// How a page's HTML is made: a document from HTML_DIR, Vite's tags added, then filled; and the modules its server render runs.
 export type PageRender = {
   load: SsrLoader;
-  // URL of the Vite-built globals.css.
-  rootCss: string;
-  shell: (pathname: string, page: ServedPage) => Promise<string>;
+  html: (name: HtmlName, fills: Fills) => Promise<string>;
   // Source of the module served at START_PREFIX for a page with this layout.
   start: (layout: string) => string;
-  // A <script> running the client module at this source path, with the client's React.
-  module: (source: string) => string;
 };
 
 const scriptJson = (value: string) =>
   JSON.stringify(value).replaceAll("<", String.raw`\u003c`);
 
+async function readBuilt(name: HtmlName): Promise<string> {
+  try {
+    return await readFile(builtHtml(name), "utf8");
+  } catch (err) {
+    if (codeOf(err) !== "ENOENT") throw err;
+    throw new Error(
+      `no built ${path.relative(SERVE_ROOT, builtHtml(name))}: run bun run build, or pass --dev`,
+      { cause: err },
+    );
+  }
+}
+
 export function builtRender(entries: ClientEntries): PageRender {
-  const rootCss = rootCssEntry(entries);
+  const built = new Map<HtmlName, Promise<string>>();
   return {
     load: builtModules,
-    rootCss,
-    shell: async (_pathname, page) =>
-      shell(
-        page,
-        `<script type="module">import ${scriptJson(reactEntry(entries))};
-import { start } from ${scriptJson(clientEntry(entries, page.layout))};
-start(${scriptJson(page.key)});</script>`,
-        rootCss,
-      ),
+    html: async (name, fills) => {
+      let html = built.get(name);
+      if (!html) {
+        built.set(name, (html = readBuilt(name)));
+        html.catch(() => built.delete(name));
+      }
+      return fillHtml(await html, fills);
+    },
     start: (layout) =>
       `export { start } from ${scriptJson(clientEntry(entries, layout))};\n`,
-    module: (source) => {
-      const url = entries.get(source);
-      if (!url)
-        throw new Error(
-          `no built client for ${path.relative(SERVE_ROOT, source)}`,
-        );
-      return `<script type="module">import ${scriptJson(reactEntry(entries))};
-import ${scriptJson(url)};</script>`;
-    },
   };
 }
+
+export const pageShell = (render: PageRender, page: ServedPage) =>
+  render.html(layoutHtml(page.layout), {
+    title: page.title,
+    head: pageHead(page.key),
+  });
 
 export function serveStart(
   site: Site,
@@ -92,7 +108,7 @@ export async function serveSite(
     return false;
   const key = resolved.kind === "page" ? resolved.page.key : undefined;
   if (refused(resolved.kind === "redirect" ? ANY_PAGE : key)) {
-    send(res, 403, tokenPage(url), {
+    send(res, 403, await tokenPage(render, url), {
       "Content-Type": "text/html; charset=utf-8",
     });
     return true;
@@ -104,8 +120,17 @@ export async function serveSite(
   }
   if (options.auth.exchange(res, url, port)) return true;
   const html = { "Content-Type": "text/html; charset=utf-8" };
-  if (resolved.kind === "html") {
-    send(res, 200, resolved.body, html);
+  if (resolved.kind === "listing") {
+    send(
+      res,
+      200,
+      await docPage(
+        render,
+        "n6k-serve",
+        createElement(PageListView, { pages: resolved.pages }),
+      ),
+      html,
+    );
     return true;
   }
   const signIns = await signInsNeeded(
@@ -114,10 +139,15 @@ export async function serveSite(
     resolved.page.dataSources(),
   );
   if (signIns.length > 0) {
-    send(res, 200, loginPage(signIns, resolved.page.key, url.href), html);
+    send(
+      res,
+      200,
+      await loginPage(render, signIns, resolved.page.key, url.href),
+      html,
+    );
     return true;
   }
-  const base = await render.shell(pathname, resolved.page);
+  const base = await pageShell(render, resolved.page);
   const page = { page: resolved.page, search: url.search };
   send(
     res,

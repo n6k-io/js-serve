@@ -12,6 +12,9 @@ export const STATE_ID = "n6k-state";
 // Element holding the page as data (PageJson), so the client renders without fetching it.
 export const PAGE_ID = "n6k-page";
 
+// <meta name> in a page shell holding the page's key, for its client entry.
+export const PAGE_KEY_META = "n6k-page-key";
+
 // The page as data; gated like every route that carries the user's data.
 export const PAGE_PREFIX = "/_n6k/page/";
 
@@ -23,8 +26,6 @@ export const RELOAD_EVENT = "n6k:reload";
 
 // A page's Tailwind CSS; gated like PAGE_PREFIX.
 export const CSS_PREFIX = "/_n6k/css/";
-export const ROOT_CSS_ATTR = "data-n6k-root";
-export const ROOT_CSS = `link[${ROOT_CSS_ATTR}]`;
 // The panel HTML names the root CSS here; the loader links it, so it never blocks the loader.
 export const ROOT_CSS_META = "n6k-root-css";
 

@@ -1,19 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { LoginStatus } from "./oidc";
 import { scopeOf } from "./saved-logins";
 import { REFUSED, TOKEN_PARAM } from "./auth";
 import {
   AUTH_PREFIX,
   LOGIN_PREFIX,
-  SIGN_IN_CSS,
   SIGN_IN_PREFIX,
   STATUS_PREFIX,
   type PageStatus,
-  escapeHtml,
   loginPath,
-  signInMarkup,
   type SignIn,
 } from "./sign-in";
+import { MessageView, SignInView, TokenView } from "./sign-in-view";
+import type { PageRender } from "../http/site-route";
 import {
   send,
   type Refused,
@@ -65,23 +66,27 @@ export async function signInsNeeded(
   return [...byServer.values()];
 }
 
-function page(title: string, body: string): string {
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escapeHtml(title)}</title>
-    <style>body { margin: 0; }${SIGN_IN_CSS}</style>
-  </head>
-  <body>${body}</body>
-</html>`;
-}
+export const docPage = (
+  render: PageRender,
+  title: string,
+  view: ReactElement,
+): Promise<string> =>
+  render.html("doc", { title, body: renderToStaticMarkup(view) });
 
-function message(title: string, detail: string): string {
-  return page(
-    title,
-    `<div class="n6k-sign-in"><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></div>`,
+const message = (render: PageRender, title: string, detail: string) =>
+  docPage(render, title, createElement(MessageView, { title, detail }));
+
+// Submitting the form reloads url with ?token=, which Auth.exchange trades for a cookie.
+export function tokenPage(render: PageRender, url: URL): Promise<string> {
+  return docPage(
+    render,
+    "Access link needed",
+    createElement(TokenView, {
+      link: `${url.origin}/?${TOKEN_PARAM}=…`,
+      action: url.pathname,
+      kept: [...url.searchParams].filter(([name]) => name !== TOKEN_PARAM),
+      tokenParam: TOKEN_PARAM,
+    }),
   );
 }
 
@@ -102,14 +107,19 @@ export function tokenPage(url: URL): string {
 }
 
 export function loginPage(
+  render: PageRender,
   signIns: SignIn[],
   pageKey: string,
   returnTo: string,
-): string {
+): Promise<string> {
   const back = `&returnTo=${encodeURIComponent(returnTo)}`;
-  return page(
+  return docPage(
+    render,
     "Sign in",
-    signInMarkup(signIns, (alias) => loginPath(alias, pageKey) + back),
+    createElement(SignInView, {
+      signIns,
+      href: (alias) => loginPath(alias, pageKey) + back,
+    }),
   );
 }
 
@@ -191,9 +201,9 @@ export async function serveAuth(
   url: URL,
 ): Promise<void> {
   if (!options.loginHost) return send(res, 404, "sign-in is not offered here");
-  const host = decodeURIComponent(url.pathname.slice(AUTH_PREFIX.length));
+  const id = decodeURIComponent(url.pathname.slice(AUTH_PREFIX.length));
   try {
-    const to = await options.loginHost(host);
+    const to = await options.loginHost(id);
     res.writeHead(303, { Location: to, "Cache-Control": "no-store" });
     res.end();
   } catch (err) {
@@ -220,6 +230,7 @@ export async function serveLogout(
 
 export async function serveCallback(
   options: ServeOptions,
+  render: PageRender,
   res: ServerResponse,
   url: URL,
 ): Promise<void> {
@@ -234,13 +245,19 @@ export async function serveCallback(
     send(
       res,
       200,
-      message(
+      await message(
+        render,
         `Signed in as ${user}`,
         "Return to where you started; the page loads on its own.",
       ),
       HTML,
     );
   } catch (err) {
-    send(res, 400, message("Sign-in failed", messageOf(err)), HTML);
+    send(
+      res,
+      400,
+      await message(render, "Sign-in failed", messageOf(err)),
+      HTML,
+    );
   }
 }

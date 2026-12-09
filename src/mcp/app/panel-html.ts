@@ -1,5 +1,7 @@
+import path from "node:path";
 import { readFile } from "node:fs/promises";
-import { PANEL_DEV_HOST, PANEL_LOADER } from "../../paths";
+import { fill } from "../../render/html";
+import { PANEL_DEV_HOST, PANEL_LOADER, SRC_DIR } from "../../paths";
 import { codeOf } from "../../errors";
 import { LOADING_MARKUP, STATUS_ID } from "../../render/panel-message";
 import { ROOT_CSS_META } from "../../request";
@@ -25,12 +27,31 @@ const bundled = (
     ? import("./panel-bundle").then((m) => m.bundleOne(m.PANEL_SOURCES[source]))
     : built(file);
 
-export const inlineScript = (code: string) =>
+const inlineScript = (code: string) =>
   code.replaceAll("</script", String.raw`<\/script`);
 
 // The /dev/panel host's script (dev-host.ts).
-export const devHostScript = (dev: boolean) =>
-  bundled(dev, PANEL_DEV_HOST, "devHost");
+const devHostScript = (dev: boolean) => bundled(dev, PANEL_DEV_HOST, "devHost");
+
+const template = (name: string) =>
+  readFile(path.join(SRC_DIR, "mcp", "app", name), "utf8");
+
+// The /dev/panel host page; setup is markup.
+export async function devHostHtml(
+  dev: boolean,
+  title: string,
+  setup: string,
+): Promise<string> {
+  const [html, host] = await Promise.all([
+    template("dev-host.html"),
+    devHostScript(dev),
+  ]);
+  return fill(html, {
+    title: escapeHtml(title),
+    setup,
+    host: inlineScript(host),
+  });
+}
 
 let loader: Promise<string> | undefined;
 
@@ -44,17 +65,10 @@ export async function panelHtml(
     loader = undefined;
     throw err;
   });
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="${ROOT_CSS_META}" content="${escapeHtml(rootCss)}" />
-  </head>
-  <body>
-    <div id="${STATUS_ID}">${LOADING_MARKUP}</div>
-    <div id="root"></div>
-    <script type="module">${inlineScript(await loader)}</script>
-  </body>
-</html>`;
+  const [html, code] = await Promise.all([template("panel.html"), loader]);
+  return fill(html, {
+    "root-css": `<meta name="${ROOT_CSS_META}" content="${escapeHtml(rootCss)}" />`,
+    status: `<div id="${STATUS_ID}">${LOADING_MARKUP}</div>`,
+    loader: inlineScript(code),
+  });
 }

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { RENDER_DIR } from "../paths";
-import { ROOT_CSS_ATTR, SSR_STYLE_ATTR } from "../request";
+import { PAGE_KEY_META, SSR_STYLE_ATTR } from "../request";
 import { ROOT, TEST_AUTH } from "../auth/kit";
 import {
   startServer,
@@ -12,7 +12,7 @@ import {
   type Site,
 } from "../http/server";
 import { NO_DATA } from "../data/server-data";
-import { builtRender, serveSite } from "../http/site-route";
+import { builtRender, pageShell, serveSite } from "../http/site-route";
 import { readClientEntries } from "../http/client-route";
 import { fakeRes } from "../test-kit";
 
@@ -98,21 +98,15 @@ test("--no-ssr serves the page's shell", async () => {
   );
   expect(served).toBe(true);
   expect(res.status).toBe(200);
-  expect(await res.body()).toBe(await render.shell("/", page));
+  expect(await res.body()).toBe(await pageShell(render, page));
 });
 
-const rootCssOf = async (html: string, base: string) => {
-  const href = new RegExp(`<link [^>]*${ROOT_CSS_ATTR} href="([^"]+)"`).exec(
-    html,
-  )?.[1];
-  if (!href) throw new Error("no root CSS link");
-  const res = await fetch(new URL(href, base), {
-    headers: { ...ROOT, Accept: "text/css" },
-  });
-  return { type: res.headers.get("content-type"), css: await res.text() };
-};
+const stylesheets = (html: string) =>
+  [...html.matchAll(/<link [^>]*rel="stylesheet"[^>]*href="([^"]+)"/g)].map(
+    (m) => m[1]!,
+  );
 
-test("built and Vite pages link the root CSS", async () => {
+test("built and Vite pages link the root CSS once, and name the page", async () => {
   const dev = await startServer(site, {
     hostname: "127.0.0.1",
     port: 0,
@@ -121,9 +115,20 @@ test("built and Vite pages link the root CSS", async () => {
     dev: true,
   });
   try {
-    for (const url of [server.url, dev.url]) {
-      const { type, css } = await rootCssOf(await get(url), url);
-      expect(type).toStartWith("text/css");
+    for (const [url, root] of [
+      [server.url, /^\/_n6k\/client\/assets\/globals-[\w-]+\.css$/],
+      [dev.url, /^\/src\/render\/globals\.css$/],
+    ] as const) {
+      const html = await get(url);
+      expect(html).toContain(`<meta name="${PAGE_KEY_META}" content="" />`);
+      const links = stylesheets(html);
+      expect(links).toHaveLength(1);
+      expect(links[0]).toMatch(root);
+      const res = await fetch(new URL(links[0]!, url), {
+        headers: { ...ROOT, Accept: "text/css" },
+      });
+      expect(res.headers.get("content-type")).toStartWith("text/css");
+      const css = await res.text();
       expect(css).toContain(".sticky");
       expect(css).toContain(".n6k-source");
     }
