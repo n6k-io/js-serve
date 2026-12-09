@@ -1,14 +1,41 @@
 import type { ServerResponse } from "node:http";
-import type { ViteDevServer } from "vite";
 import { ANY_PAGE } from "./auth";
-import { send, type Refused, type Serving, type Site } from "./server";
+import {
+  send,
+  type Refused,
+  type ServedPage,
+  type Serving,
+  type Site,
+} from "./server";
 import { loginPage, signInsNeeded, tokenPage } from "./sign-in-route";
 import { shell, withServerRender } from "./ssr";
-import { viteModules } from "./ssr-modules";
+import { builtModules, type SsrLoader } from "./ssr-modules";
 import type { ServerData } from "./server-data";
+import { clientEntry, type ClientEntries } from "./client-route";
+
+// How a page's HTML is made: its shell with the client script, and the modules its server render runs.
+export type PageRender = {
+  load: SsrLoader;
+  shell: (pathname: string, page: ServedPage) => Promise<string>;
+};
+
+const scriptJson = (value: string) =>
+  JSON.stringify(value).replaceAll("<", String.raw`\u003c`);
+
+export function builtRender(entries: ClientEntries): PageRender {
+  return {
+    load: builtModules,
+    shell: async (_pathname, page) =>
+      shell(
+        page,
+        `<script type="module">import { start } from ${scriptJson(clientEntry(entries, page.layout))};
+start(${scriptJson(page.key)});</script>`,
+      ),
+  };
+}
 
 export async function serveSite(
-  vite: ViteDevServer,
+  render: PageRender,
   site: Site,
   options: Serving,
   res: ServerResponse,
@@ -48,13 +75,13 @@ export async function serveSite(
     send(res, 200, loginPage(signIns, resolved.page.key, url.href), html);
     return true;
   }
-  const base = await vite.transformIndexHtml(pathname, shell(resolved.page));
+  const base = await render.shell(pathname, resolved.page);
   const page = { page: resolved.page, search: url.search };
   send(
     res,
     200,
     (options.ssr ?? true)
-      ? await withServerRender(viteModules(vite), page, base, data)
+      ? await withServerRender(render.load, page, base, data)
       : base,
     html,
   );

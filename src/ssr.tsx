@@ -17,13 +17,17 @@ import {
 } from "./request";
 import { DATA_TIMEOUT_MS, type Engine, type ServerData } from "./server-data";
 import type { SsrLoader } from "./ssr-modules";
-import { entryUrl, type PageSource } from "./vite-plugin";
+import type { PageSource } from "./vite-plugin";
 import { messageOf } from "./errors";
 import { CHECK_WAIT_MS } from "./render-report";
 
 const ROOT_DIV = `<div id="root"></div>`;
 
-export function shell(page: PageSource & { title: string }): string {
+// script starts the page's client.
+export function shell(
+  page: PageSource & { title: string },
+  script: string,
+): string {
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -34,7 +38,7 @@ export function shell(page: PageSource & { title: string }): string {
   </head>
   <body>
     ${ROOT_DIV}
-    <script type="module" src="${entryUrl(page.key)}"></script>
+    ${script}
   </body>
 </html>`;
 }

@@ -54,6 +54,7 @@ export function registerPages(program: Command, ctx: Context): void {
     .option("--host <host>", "host to bind", "127.0.0.1")
     .option("--origin <origin>", "allowed origin (repeatable)", collect, [])
     .option("--no-ssr", "serve pages without server rendering")
+    .option("--dev", "serve the client from source with Vite and hot reload")
     .option("--pages-dir <dir>", "directory of .mdx pages (default: ./pages)")
     .option("--config <file>", "data servers and aliases (default: none)")
     .option("--log <file>", "append JSON log lines here (default: stderr)")

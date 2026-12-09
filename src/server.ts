@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createServer, type Plugin, type ViteDevServer } from "vite";
+import type { ViteDevServer } from "vite";
 import {
   SOURCE_PREFIX,
   serveFavicon,
@@ -27,22 +27,16 @@ import {
   serveSignIns,
   serveStatus,
 } from "./sign-in-route";
-import { serveSite } from "./site-route";
+import { serveSite, type PageRender } from "./site-route";
+import { startPlainServer } from "./plain-server";
 import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender, type RenderCheck } from "./ssr";
-import { viteModules } from "./ssr-modules";
-import { SERVE_NODE_MODULES, SERVE_ROOT } from "./paths";
+import type { SsrLoader } from "./ssr-modules";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
 import { NO_DATA, type ServerData } from "./server-data";
-import { stderrLogger } from "./vite-log";
 import { CSS_PREFIX, EVENTS_PREFIX } from "./request";
-import {
-  N6K_OPTIMIZE_DEPS,
-  N6K_RESOLVE,
-  n6kServePlugins,
-  type PageSource,
-} from "./vite-plugin";
+import type { PageSource } from "./vite-plugin";
 
 export type ServedPage = PageSource & { title: string };
 
@@ -67,6 +61,8 @@ export type ServeOptions = {
   signIn?: (url: string) => Promise<LoginStatus | undefined>;
   log?: Logger;
   ssr?: boolean;
+  // Vite serves the client from source, with hot reload.
+  dev?: boolean;
   // login resolves to the issuer's authorize URL; callback to who signed in.
   login?: (alias: string, page: string, returnTo?: string) => Promise<string>;
   // Resolves a server's host[:port] to the issuer's authorize URL.
@@ -92,10 +88,19 @@ export type ServeOptions = {
 // What a running server needs beyond its options: the user's root secret.
 export type Serving = ServeOptions & { auth: Auth };
 
+// A listening server, Vite's or the plain one.
+export type Listening = {
+  url: string;
+  port: number;
+  vite?: ViteDevServer;
+  load: SsrLoader;
+  close: () => Promise<void>;
+};
+
 export type Server = {
   url: string;
   port: number;
-  vite: ViteDevServer;
+  vite?: ViteDevServer;
   // Invalidates the page's CSS and tells its open views to reload.
   reload: (key: string) => void;
   check: (page: ServedPage, waitMs?: number) => Promise<RenderCheck>;
@@ -142,12 +147,17 @@ function logRequest(
   });
 }
 
-function routes(
+export function routeHandler(
   site: Site,
   options: Serving,
   data: ServerData,
   events: PageEvents,
-): Plugin {
+  render: PageRender,
+): (
+  req: IncomingMessage,
+  res: ServerResponse,
+  next: () => void,
+) => Promise<void> {
   // Routes that take the page key after their prefix.
   const keyed: [
     string,
@@ -168,12 +178,7 @@ function routes(
       (res, key, refused) => serveSource(site, res, key, refused),
     ],
   ];
-  const handle = async (
-    vite: ViteDevServer,
-    req: IncomingMessage,
-    res: ServerResponse,
-    next: () => void,
-  ): Promise<void> => {
+  return async (req, res, next) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "n6k"}`);
     res.setHeader("Referrer-Policy", "no-referrer");
     if (options.control && (await options.control(req, res, url))) return;
@@ -204,19 +209,10 @@ function routes(
         check,
       );
     if (pathname === "/favicon.ico") return serveFavicon(res);
-    if (await serveSite(vite, site, options, res, url, check, data, port))
+    if (await serveSite(render, site, options, res, url, check, data, port))
       return;
     if (serveFont(res, pathname)) return;
     next();
-  };
-
-  return {
-    name: "n6k-serve-routes",
-    configureServer(vite) {
-      vite.middlewares.use((req, res, next) => {
-        handle(vite, req, res, next).catch(next);
-      });
-    },
   };
 }
 
@@ -226,54 +222,25 @@ export async function startServer(
 ): Promise<Server> {
   const data = options.data ?? NO_DATA;
   const events = new PageEvents(site);
-  const vite = await createServer({
-    root: SERVE_ROOT,
-    cacheDir: process.env.N6K_VITE_CACHE_DIR,
-    configFile: false,
-    envDir: false,
-    publicDir: false,
-    appType: "custom",
-    clearScreen: false,
-    customLogger: stderrLogger("info"),
-    plugins: [
-      routes(site, options, data, events),
-      ...n6kServePlugins(site.page, (file) => events.cssChanged(file)),
-    ],
-    resolve: N6K_RESOLVE,
-    optimizeDeps: N6K_OPTIMIZE_DEPS,
-    server: {
-      host: options.hostname,
-      port: options.port,
-      strictPort: true,
-      ...(options.origins.length > 0 && {
-        cors: {
-          origin: options.origins.includes("*") ? "*" : options.origins,
-        },
-      }),
-      fs: { allow: [SERVE_ROOT, ...SERVE_NODE_MODULES] },
-    },
-  });
-  await vite.listen();
-  const address = vite.httpServer?.address();
-  if (!address || typeof address === "string")
-    throw new Error("vite: no TCP address after listen");
-  const { port } = address;
-  const url =
-    vite.resolvedUrls?.local[0] ?? `http://${options.hostname}:${port}/`;
+  const { startViteServer } = options.dev
+    ? await import("./vite-server")
+    : { startViteServer: undefined };
+  const start = startViteServer ?? startPlainServer;
+  const listening = await start(site, options, data, events);
   return {
-    url,
-    port,
-    vite,
+    url: listening.url,
+    port: listening.port,
+    vite: listening.vite,
     reload: (key) => {
       const page = site.page(key);
       if (page) invalidateCss(realPath(page.file));
       events.reload(key);
     },
-    check: (page, waitMs) => checkRender(viteModules(vite), page, data, waitMs),
+    check: (page, waitMs) => checkRender(listening.load, page, data, waitMs),
     stop: async () => {
       events.close();
       data.stop();
-      await vite.close();
+      await listening.close();
     },
   };
 }

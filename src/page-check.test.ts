@@ -102,6 +102,6 @@ test("files outside the served roots are not served", async () => {
   const secret = path.join(dir, "secret.txt");
   writeFileSync(secret, "do not serve");
   const res = await get(`/@fs${secret}`);
-  expect(res.status).toBe(403);
+  expect(res.status).toBe(404);
   expect(await res.text()).not.toContain("do not serve");
 }, 60_000);

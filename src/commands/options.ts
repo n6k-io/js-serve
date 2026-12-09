@@ -21,6 +21,7 @@ export type ServerFlags = {
   host: string;
   origin: string[];
   ssr: boolean;
+  dev?: boolean;
   config?: string;
   pagesDir?: string;
 };
@@ -42,7 +43,8 @@ export function withServerFlags(cmd: Command): Command {
     .option("--port <port>", "port to listen on", "3000")
     .option("--host <host>", "host to bind", "127.0.0.1")
     .option("--origin <origin>", "allowed origin (repeatable)", collect, [])
-    .option("--no-ssr", "serve pages without server rendering");
+    .option("--no-ssr", "serve pages without server rendering")
+    .option("--dev", "serve the client from source with Vite and hot reload");
 }
 
 // `--port` and `--host` apply only when this process starts the shared page server.
@@ -55,6 +57,7 @@ export function withPageServerFlags(cmd: Command): Command {
     )
     .option("--host <host>", "host for the page server", PAGE_SERVER.hostname)
     .option("--no-ssr", "serve pages without server rendering")
+    .option("--dev", "serve the client from source with Vite and hot reload")
     .option(
       "--config <file>",
       "data servers and aliases (default: $XDG_CONFIG_HOME/n6k/mcp/servers.yaml)",
@@ -83,6 +86,7 @@ export function serveOptions(flags: ServerFlags): ServeOptions {
     port,
     origins: flags.origin,
     ssr: flags.ssr,
+    ...(flags.dev && { dev: true }),
     ...(flags.config !== undefined && { config: path.resolve(flags.config) }),
     ...(flags.pagesDir !== undefined && {
       pagesDir: path.resolve(flags.pagesDir),

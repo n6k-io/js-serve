@@ -106,6 +106,7 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
       "--host",
       options.hostname,
       ...(options.ssr === false ? ["--no-ssr"] : []),
+      ...(options.dev ? ["--dev"] : []),
       ...(options.config === undefined ? [] : ["--config", options.config]),
       ...(options.pagesDir === undefined
         ? []

@@ -24,6 +24,8 @@ import {
 } from "./sign-in-route";
 import type { ServerData } from "./server-data";
 import { fakeRes } from "./test-kit";
+import { clientEntry, readClientEntries } from "./client-route";
+import { DEFAULT_LAYOUT } from "./paths";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
 const BASE = "http://127.0.0.1/";
@@ -163,7 +165,7 @@ function gatedSite(): Site {
   const page: ServedPage = {
     key: "p",
     file,
-    layout: "layout.tsx",
+    layout: DEFAULT_LAYOUT,
     layoutProps: { page: "p", source: "/_n6k/source/p" },
     title: "P",
     dataSources: () => ({ data: {}, tokens: {} }),
@@ -263,12 +265,13 @@ test("a page's event stream carries a reload of that page", async () => {
   await reader.cancel();
 });
 
-test("the sign-in callback and Vite's modules answer without a token", async () => {
+test("the sign-in callback and the built client answer without a token", async () => {
   expect(await status("_n6k/callback?code=x", {})).toEqual([
     "_n6k/callback?code=x",
     200,
   ]);
-  expect(await status("@vite/client", {})).toEqual(["@vite/client", 200]);
+  const entry = clientEntry(readClientEntries(), DEFAULT_LAYOUT).slice(1);
+  expect(await status(entry, {})).toEqual([entry, 200]);
 });
 
 test("the page server's control routes refuse a request without the control token", async () => {
