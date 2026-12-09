@@ -36,7 +36,6 @@ export class PageEvents {
       res.write(`event: ${RELOAD_EVENT}\ndata: \n\n`);
   }
 
-  // Pages whose CSS scans file; their CSS is already invalidated.
   cssChanged(file: string): void {
     for (const key of this.streams.keys()) {
       const page = this.site.page(key);

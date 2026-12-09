@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { codeOf } from "../errors";
 import { STATE_DIR } from "../paths";
 
+// Fixed when this module loads: later changes to HOME do not move it.
 export const LOCK = path.join(STATE_DIR, "server.lock");
 export const CONTROL_PREFIX = "/_n6k/control/";
 // The page server writes a line this often on each held connection.

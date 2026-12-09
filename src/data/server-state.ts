@@ -1,6 +1,6 @@
 import type { DataError } from "./duckdb";
 
-// A server that failed stays failed until the stored logins change (needs-sign-in) or retryAt passes (unreachable).
+// How long a failure holds: see DataConnections.blocked().
 export type ServerState =
   | { kind: "connected" }
   | {

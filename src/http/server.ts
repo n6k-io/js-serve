@@ -63,10 +63,11 @@ export type ServeOptions = {
   ssr?: boolean;
   // Vite serves the client from source, with hot reload.
   dev?: boolean;
-  // login resolves to the issuer's authorize URL; callback to who signed in.
+  // Resolves to the issuer's authorize URL.
   login?: (alias: string, page: string, returnTo?: string) => Promise<string>;
   // Resolves a server's host[:port] to the issuer's authorize URL.
   loginHost?: (host: string) => Promise<string>;
+  // Resolves to who signed in.
   callback?: (
     params: URLSearchParams,
   ) => Promise<{ user: string; returnTo?: string }>;
@@ -88,7 +89,7 @@ export type ServeOptions = {
 // What a running server needs beyond its options: the user's root secret.
 export type Serving = ServeOptions & { auth: Auth };
 
-// A listening server, Vite's or the plain one.
+// The started HTTP server; with --dev, vite is mounted on it as middleware.
 export type Listening = {
   url: string;
   port: number;
@@ -101,7 +102,6 @@ export type Server = {
   url: string;
   port: number;
   vite?: ViteDevServer;
-  // Invalidates the page's CSS and tells its open views to reload.
   reload: (key: string) => void;
   check: (page: ServedPage, waitMs?: number) => Promise<RenderCheck>;
   stop: () => Promise<void>;

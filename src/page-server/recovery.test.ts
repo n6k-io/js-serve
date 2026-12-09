@@ -62,7 +62,7 @@ const OPTIONS = { hostname: "127.0.0.1", port: 0, origins: [] };
 
 type Ran<T> = { value?: T; error?: string };
 
-// page-server-process.ts keeps its lock under the HOME it was loaded with, so it runs in a process with dir as HOME.
+// LOCK is fixed when lock.ts loads, so the call runs in a process with dir as HOME.
 async function inHome<T>(dir: string, call: string): Promise<Ran<T>> {
   const code = `import * as server from ${JSON.stringify(PROCESS)};
 let out;

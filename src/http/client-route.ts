@@ -32,7 +32,6 @@ export function readClientEntries(): ClientEntries {
   return entries;
 }
 
-// The client entry source that mounts pages with this layout.
 export function clientSource(layout: string): string {
   return path.join(RENDER_DIR, "client", `${path.basename(layout, ".tsx")}.ts`);
 }
@@ -46,7 +45,7 @@ export function clientEntry(entries: ClientEntries, layout: string): string {
   return url;
 }
 
-// Built file names carry a content hash, so they never change.
+// Cached as immutable: entry and chunk names carry a content hash; manifest.json does not.
 export function serveClient(res: ServerResponse, pathname: string): boolean {
   if (!pathname.startsWith(CLIENT_PREFIX)) return false;
   let name: string;

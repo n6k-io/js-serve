@@ -1,6 +1,6 @@
 // Renders the MCP panel the way a web host does (outer sandbox frame on a second origin,
 // inner frame with the ui:// HTML) in headless Chrome: the built client, or with --dev
-// Vite's against a cold cache. Run with `bun run test:panel`; needs Chrome (CHROME=path to override).
+// Vite's against a cold cache. Needs Chrome.
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -93,7 +93,7 @@ const check = (ok: boolean, what: string) => {
 
 try {
   await mcp.init(MCP_APPS);
-  // The bug needs Vite's startup dependency scan to finish before the panel loads.
+  // What --dev checks only shows when Vite's startup dependency scan finishes before the panel loads.
   if (DEV) await Bun.sleep(SCAN_WAIT_MS);
   const set = await mcp.request("tools/call", {
     name: "set_page",

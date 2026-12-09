@@ -27,7 +27,7 @@ import { messageOf } from "../errors";
 const CHECK_TIMEOUT_MS = 10_000;
 const HTML = { "Content-Type": "text/html; charset=utf-8" };
 
-// Undefined when the check fails or takes too long; both are logged.
+// Undefined when options.signIn is unset, or the check fails or times out; those two are logged to options.log.
 async function checked(
   options: ServeOptions,
   ws: string,

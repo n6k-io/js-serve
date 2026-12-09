@@ -80,7 +80,7 @@ export async function viteDev(
     server: {
       middlewareMode: true,
       hmr: { server },
-      // The server's own CORS and host checks run first.
+      // listen.ts runs its CORS and host checks before Vite on HTTP requests; HMR WebSocket upgrades bypass them.
       cors: false,
       allowedHosts: true,
       fs: { allow: [SERVE_ROOT, ...SERVE_NODE_MODULES] },

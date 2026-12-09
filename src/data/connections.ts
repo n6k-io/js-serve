@@ -66,7 +66,9 @@ export class DataConnections {
     return this.states.get(name);
   }
 
-  // Undefined once the server may be tried again.
+  // The failure still in force, else undefined. needs-sign-in holds while its stamp is
+  // defined and equals the current stamp; on release the state is cleared and the token
+  // forgotten. unreachable holds until retryAt. connect() clears the state when the URL changes.
   private blocked(name: string): Failed | undefined {
     const state = this.states.get(name);
     if (state?.kind === "needs-sign-in") {
@@ -132,8 +134,8 @@ export class DataConnections {
     this.tokens.set(scope, token);
   }
 
-  // Before a token expires, so a redial of any connected server finds a fresh one.
-  // The servers that are not connected, or whose token could not be refreshed, and why.
+  // Re-reads each dialed server's token so a redial finds a current one.
+  // Per server: why it is blocked, or why its token refresh failed.
   async refreshTokens(): Promise<Record<string, string>> {
     const failed: Record<string, string> = {};
     for (const [name, wsUrl] of this.urls) {

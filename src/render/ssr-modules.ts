@@ -12,7 +12,7 @@ type SsrModules = {
 // Loads the modules a server render runs, the layout given by its source path.
 export type SsrLoader = (layout: string) => Promise<SsrModules>;
 
-// The modules from `bun run build`'s dist/ssr.
+// The modules `bun run build` writes to SSR_DIST.
 export const builtModules: SsrLoader = async (layout) => {
   const relative = path.relative(RENDER_DIR, layout);
   if (relative.startsWith("..") || path.isAbsolute(relative))

@@ -79,7 +79,7 @@ async function onReloads(key: string, onReload: () => void): Promise<never> {
           if (event.split("\n").includes(`event: ${RELOAD_EVENT}`)) onReload();
       }
     } catch {
-      // The server restarted or the network dropped: reconnect.
+      // Server restart, network drop or a non-OK response: reconnect.
     }
     await new Promise((resolve) => setTimeout(resolve, RECONNECT_MS));
   }
@@ -98,7 +98,8 @@ const onRecoverableError = (error: unknown) => {
 };
 
 // Renders the page from the server render's embedded data, or fetches it
-// (the MCP panel has no server render); a save of the page re-renders it in place.
+// (the MCP panel has no server render). A save re-renders in place, or reloads
+// the document when the page's aliases changed.
 export async function mount(key: string, Layout: Layout): Promise<void> {
   const client = newQueryClient();
   const state = embedded<DehydratedState>(STATE_ID);

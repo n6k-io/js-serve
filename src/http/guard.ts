@@ -32,7 +32,7 @@ function allowedOrigin(
   return allowed ? origin : undefined;
 }
 
-// Vite's CORS: true when it answered the request, which it does for every preflight.
+// Vite's CORS: true when it answered the request, which it does for every OPTIONS request.
 export function applyCors(
   req: IncomingMessage,
   res: ServerResponse,

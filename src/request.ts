@@ -43,6 +43,6 @@ export type ServerRender = {
   error?: string;
 };
 
-// A page token (see auth.ts) in a request header, or the start URL's query.
+// A page token (see Auth) in a request header, or the start URL's query.
 export const TOKEN_HEADER = "x-n6k-token";
 export const TOKEN_PARAM = "token";

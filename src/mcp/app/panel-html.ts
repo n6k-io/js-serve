@@ -17,6 +17,7 @@ async function builtLoader(): Promise<string> {
 let html: Promise<string> | undefined;
 
 // Self-contained like the SDK's examples: the view connects to the host before anything loads from this server.
+// The first success is cached for the process; later `dev` values are ignored.
 export function panelHtml(dev: boolean): Promise<string> {
   html ??= (
     dev ? import("./panel-bundle").then((m) => m.bundleLoader()) : builtLoader()
