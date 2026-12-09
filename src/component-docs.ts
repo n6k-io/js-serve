@@ -1,4 +1,4 @@
-import docs from "@n6k.io/ui/docs.json";
+import docs from "@n6k.io/ui/docs.json" with { type: "json" };
 
 type Prop = { type: string; required: boolean; description: string };
 type Doc = { description: string; file: string; props: Record<string, Prop> };

@@ -2,6 +2,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { Auth } from "./auth";
 import { codeOf, messageOf } from "./errors";
 import { SERVER_LOG } from "./log";
@@ -14,7 +15,7 @@ import {
   type LockInfo,
 } from "./page-lock";
 import { PagesError } from "./pages";
-import { SRC_DIR, STATE_DIR } from "./paths";
+import { STATE_DIR } from "./paths";
 import type { ServeOptions } from "./server";
 
 type Optional = "started" | "config" | "pagesDir" | "protocol";
@@ -24,7 +25,8 @@ export type Running = Required<Omit<LockInfo, Optional>> &
 const START_TIMEOUT_MS = 60_000;
 const CONTROL_TIMEOUT_MS = 2000;
 const STOP_WAIT_MS = 2000;
-const CLI = path.join(SRC_DIR, "cli.ts");
+const HERE = fileURLToPath(import.meta.url);
+const CLI = path.join(path.dirname(HERE), `cli${path.extname(HERE)}`);
 
 // The control API takes the root secret, which only the user can read.
 export function controlHeaders(): Record<string, string> {
