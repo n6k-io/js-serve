@@ -1,7 +1,6 @@
 import path from "node:path";
 import type { Command } from "commander";
 import type { ServeOptions } from "../server";
-import { messageOf } from "../errors";
 
 // Thrown for bad input; cli.ts prints the message and exits 1.
 export class UsageError extends Error {}
@@ -24,7 +23,6 @@ export type ServerFlags = {
   ssr: boolean;
   config?: string;
   pagesDir?: string;
-  layout?: string;
 };
 export type DataFlags = { data: string[] };
 
@@ -64,19 +62,7 @@ export function withPageServerFlags(cmd: Command): Command {
     .option(
       "--pages-dir <dir>",
       "directory of .mdx pages (default: $XDG_DATA_HOME/n6k/mcp/pages)",
-    )
-    .option(
-      "--layout <module>",
-      "layout component for every page, imported like a JS import",
     );
-}
-
-function resolveLayout(spec: string): string {
-  try {
-    return Bun.resolveSync(spec, process.cwd());
-  } catch (err) {
-    usage(`--layout ${spec}: ${messageOf(err)}`);
-  }
 }
 
 export function withDataFlags(cmd: Command): Command {
@@ -101,7 +87,6 @@ export function serveOptions(flags: ServerFlags): ServeOptions {
     ...(flags.pagesDir !== undefined && {
       pagesDir: path.resolve(flags.pagesDir),
     }),
-    ...(flags.layout !== undefined && { layout: resolveLayout(flags.layout) }),
   };
 }
 

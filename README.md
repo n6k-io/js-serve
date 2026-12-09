@@ -90,11 +90,6 @@ that carries script (`<script>`, `dangerouslySetInnerHTML`, `srcDoc`,
 `::Slider[n]{label="N" min=1 max=10 default=5}`, and read as `{n}`. The page
 reloads when the file is saved.
 
-## Layout
-
-Pages render inside a layout component, set with `--layout`. See
-[docs/layout.md](docs/layout.md).
-
 ## MCP
 
 ```sh

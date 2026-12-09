@@ -82,7 +82,6 @@ export type ServeOptions = {
   config?: string;
   // The page server's .mdx pages; the default is mcpPagesDir().
   pagesDir?: string;
-  layout?: string;
   // Runs before every other route; true when it answered the request.
   control?: (
     req: IncomingMessage,
