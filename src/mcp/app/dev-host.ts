@@ -2,7 +2,11 @@ import {
   AppBridge,
   PostMessageTransport,
 } from "@modelcontextprotocol/ext-apps/app-bridge";
-import { DEV_PANEL_SETUP_ID, type DevPanelSetup } from "./dev-panel-setup";
+import {
+  DEV_HOST_COUNTS,
+  DEV_PANEL_SETUP_ID,
+  type DevPanelSetup,
+} from "./dev-panel-setup";
 
 const setupText = document.querySelector(`#${DEV_PANEL_SETUP_ID}`)?.textContent;
 if (!setupText) throw new Error(`n6k: no #${DEV_PANEL_SETUP_ID}`);
@@ -24,8 +28,13 @@ bridge.onopenlink = async ({ url }) => {
   window.open(url, "_blank", "noopener");
   return {};
 };
+// Read by scripts/panel-check.
+const counts = { inits: 0, resultsSent: 0 };
+Reflect.set(globalThis, DEV_HOST_COUNTS, counts);
 bridge.oninitialized = () => {
-  if (result) void bridge.sendToolResult(result);
+  counts.inits++;
+  if (result)
+    void bridge.sendToolResult(result).then(() => counts.resultsSent++);
 };
 const view = frame.contentWindow;
 if (!view) throw new Error("n6k: panel frame has no window");

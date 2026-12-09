@@ -4,6 +4,8 @@ export const DEV_PANEL_PATH = "/dev/panel";
 export const DEV_CHOOSER_PATH = "/dev/panel/choose";
 export const DEV_PANEL_SETUP_ID = "n6k-dev-panel";
 export const DEV_CHOOSER_DATA_ID = "n6k-dev-chooser";
+// The dev host's { inits, resultsSent } on globalThis.
+export const DEV_HOST_COUNTS = "__n6kDevHost";
 
 // `error=` values: what the host gets wrong, and what each one simulates.
 export const PANEL_ERRORS = {
