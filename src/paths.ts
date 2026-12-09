@@ -8,6 +8,8 @@ export const SERVE_ROOT = path.dirname(
 );
 export const SRC_DIR = path.join(SERVE_ROOT, "src");
 export const SSR_DIST = path.join(SERVE_ROOT, "dist", "ssr");
+export const CLIENT_DIST = path.join(SERVE_ROOT, "dist", "client");
+export const PANEL_LOADER = path.join(SERVE_ROOT, "dist", "panel", "loader.js");
 
 function nodeModulesChain(fromDir: string): string[] {
   const dirs: string[] = [];

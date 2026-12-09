@@ -3,6 +3,7 @@
   "entry": [
     "src/mdx-components.tsx",
     "src/page-client.tsx",
+    "src/client/*.ts",
     "src/layouts/*.tsx",
     "src/mcp-app/loader.ts",
     "src/mcp-app/preamble.ts",
