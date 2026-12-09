@@ -3,8 +3,10 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-export const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const SERVE_ROOT = path.dirname(SRC_DIR);
+export const SERVE_ROOT = path.dirname(
+  path.dirname(fileURLToPath(import.meta.url)),
+);
+export const SRC_DIR = path.join(SERVE_ROOT, "src");
 
 function nodeModulesChain(fromDir: string): string[] {
   const dirs: string[] = [];
