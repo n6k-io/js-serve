@@ -1,12 +1,14 @@
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeAll, expect, test } from "bun:test";
+import { loadNative } from "../native";
 import { LogoutError, logout } from "./logout";
 import { SavedLogins } from "./saved-logins";
 
 const N6KD = Bun.which("n6kd");
 let homes: string[] = [];
+beforeAll(() => loadNative(), 60_000);
 afterEach(() => {
   for (const h of homes) rmSync(h, { recursive: true, force: true });
   homes = [];
