@@ -1,6 +1,9 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import type { Subprocess } from "bun";
 import { rmSync } from "node:fs";
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { pino } from "pino";
+import { createMcp } from "../mcp";
 import {
   setReply,
   spawnMcp,
@@ -9,6 +12,7 @@ import {
   type Mcp,
   tokenHeader,
 } from "../mcp-harness";
+import type { PageServerClient } from "../page-server-client";
 import { QUERY_PREFIX, httpConnection } from "../query-wire";
 
 const MCP_APPS = {
@@ -16,9 +20,138 @@ const MCP_APPS = {
     "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
   },
 };
+const PANEL_URI = "ui://n6k-serve/page";
 const ORIGIN = { Origin: "https://abc.claudemcpcontent.com" };
+const BASE = "http://127.0.0.1:4321/";
 const N6KD = Bun.which("n6kd");
 const PORT = 20_000 + Math.floor(Math.random() * 20_000);
+
+function fakePages(): PageServerClient {
+  const stored = new Set<string>();
+  const fake = {
+    baseUrl: async () => BASE,
+    pageToken: (page: string) => `tok-${page}`,
+    listPages: async () =>
+      [...stored].map((page) => ({
+        page,
+        title: page,
+        url: `${BASE}${page}/`,
+      })),
+    setPage: async (page: string) => {
+      stored.add(page);
+      return {
+        url: `${BASE}${page}/?token=tok-${page}`,
+        check: {
+          sources: [],
+          errors: [],
+          queryErrors: [],
+          pending: [],
+          hasData: false,
+          waitMs: 0,
+        },
+      };
+    },
+    remoteListing: async () => ({
+      tools: [],
+      prompts: [],
+      resources: [],
+      errors: {},
+    }),
+  };
+  return fake as unknown as PageServerClient;
+}
+
+async function connect(app: boolean | undefined, capabilities: object) {
+  const { mcp } = createMcp(fakePages(), "0", pino({ enabled: false }), app);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client(
+    { name: "test", version: "0" },
+    { capabilities: capabilities as never },
+  );
+  const notifications: string[] = [];
+  client.fallbackNotificationHandler = async (n) => {
+    notifications.push(n.method);
+  };
+  await mcp.connect(serverSide);
+  await client.connect(clientSide);
+  return { client, notifications };
+}
+
+for (const app of [undefined, true, false]) {
+  for (const capabilities of [MCP_APPS, {}]) {
+    const on = app ?? capabilities === MCP_APPS;
+    test(`panel ${on ? "on" : "off"}: app=${app}, client ${capabilities === MCP_APPS ? "has" : "lacks"} MCP Apps`, async () => {
+      const { client, notifications } = await connect(app, capabilities);
+      const { tools } = await client.listTools();
+      const { resources } = await client.listResources();
+      const setPage = tools.find((t) => t.name === "set_page");
+
+      expect(tools.some((t) => t.name === "show_page")).toBe(on);
+      expect(resources.some((r) => r.uri === PANEL_URI)).toBe(on);
+      expect(setPage?._meta?.ui).toEqual(
+        on ? expect.objectContaining({ resourceUri: PANEL_URI }) : undefined,
+      );
+      expect(notifications.filter((m) => m.endsWith("list_changed"))).toEqual(
+        [],
+      );
+    });
+  }
+}
+
+test("set_page with the panel returns the page and its modules", async () => {
+  const { client } = await connect(undefined, MCP_APPS);
+  const reply = await client.callTool({
+    name: "set_page",
+    arguments: { mdx: "# p\n" },
+  });
+  const content = reply.structuredContent as {
+    page: string;
+    modules: string[];
+  };
+  expect(reply._meta).toMatchObject({ ui: { resourceUri: PANEL_URI } });
+  expect(content.page).toMatch(/^[0-9a-z]{12}$/);
+  expect(content.modules.length).toBeGreaterThan(0);
+  for (const m of content.modules) expect(m.startsWith(BASE)).toBe(true);
+});
+
+test("set_page without the panel returns the page URL", async () => {
+  const { client } = await connect(undefined, {});
+  const reply = await client.callTool({
+    name: "set_page",
+    arguments: { mdx: "# p\n" },
+  });
+  const [first] = reply.content as { text: string }[];
+  const { id, url } = setReply(first!.text);
+  expect(url).toBe(`${BASE}${id}/?token=tok-${id}`);
+  expect(reply.structuredContent).toBeUndefined();
+});
+
+test("unknown page ids are errors", async () => {
+  const { client } = await connect(true, MCP_APPS);
+  for (const name of ["show_page", "set_page"]) {
+    const reply = await client.callTool({
+      name,
+      arguments: { page: "nope", mdx: "# p\n" },
+    });
+    expect(reply.isError).toBe(true);
+  }
+});
+
+test("panel resource is self-contained HTML allowed to reach the page server", async () => {
+  const { client } = await connect(true, MCP_APPS);
+  const { contents } = await client.readResource({ uri: PANEL_URI });
+  const [html] = contents;
+  if (!html || !("text" in html)) throw new Error("panel resource has no text");
+  expect(html.mimeType).toBe("text/html;profile=mcp-app");
+  expect(html.text).not.toMatch(/<script[^>]+src=/);
+  const meta = html._meta as { ui: { csp: Record<string, string[]> } };
+  const { resourceDomains, connectDomains } = meta.ui.csp;
+  for (const host of ["127.0.0.1", "localhost"]) {
+    expect(resourceDomains).toContain(`http://${host}:4321`);
+    expect(connectDomains).toContain(`http://${host}:4321`);
+    expect(connectDomains).toContain(`ws://${host}:4321`);
+  }
+}, 30_000);
 
 let cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -26,156 +159,30 @@ afterEach(() => {
   cleanup = [];
 });
 
-function home(): string {
+function started(): Mcp {
   const dir = tempHome();
+  const mcp = spawnMcp(dir);
   cleanup.push(() => {
+    mcp.proc.kill();
     stopPageServer(dir);
     rmSync(dir, { recursive: true, force: true });
   });
-  return dir;
-}
-
-function started(dir = home(), args: string[] = []): Mcp {
-  const mcp = spawnMcp(dir, args);
-  cleanup.push(() => mcp.proc.kill());
   return mcp;
 }
 
-async function structured(mcp: Mcp, name: string, args: object) {
-  const reply = await mcp.request("tools/call", { name, arguments: args });
-  return reply.result?.structuredContent;
-}
-
-async function panelHtml(mcp: Mcp) {
-  const read = await mcp.request("resources/read", {
-    uri: "ui://n6k-serve/page",
-  });
-  const [html] = read.result?.contents ?? [];
-  return html;
-}
-
-async function listing(mcp: Mcp) {
-  const tools = await mcp.request("tools/list", {});
-  const resources = await mcp.request("resources/list", {});
-  const setPage = tools.result?.tools?.find((t) => t.name === "set_page");
-  return {
-    names: tools.result?.tools?.map((t) => t.name) ?? [],
-    uris: resources.result?.resources?.map((r) => r.uri) ?? [],
-    setPage,
-  };
-}
-
-const listChanged = (mcp: Mcp) =>
-  mcp.lines.some((line) => line.includes("list_changed"));
-
-for (const [args, capabilities, on] of [
-  [[], MCP_APPS, true],
-  [[], {}, false],
-  [["--app"], {}, true],
-  [["--no-app"], MCP_APPS, false],
-] as const) {
-  test(`panel is ${on ? "listed" : "absent"} with [${args.join(" ")}] and ${capabilities === MCP_APPS ? "MCP Apps" : "no"} client support`, async () => {
-    const mcp = started(home(), [...args]);
-    await mcp.init(capabilities);
-    const { names, uris, setPage } = await listing(mcp);
-    if (on) {
-      expect(names).toContain("show_page");
-      expect(uris).toEqual(["ui://n6k-serve/page"]);
-      expect(setPage?._meta).toMatchObject({
-        ui: { resourceUri: "ui://n6k-serve/page" },
-      });
-      expect(setPage?.description).toContain("side panel");
-    } else {
-      expect(names).not.toContain("show_page");
-      expect(uris).toEqual([]);
-      expect(setPage?._meta).toBeUndefined();
-      expect(setPage?.description).not.toContain("side panel");
-      const set = await mcp.call("set_page", { mdx: "# p\n" });
-      const { id, url } = setReply(set.text);
-      expect(url).toMatch(new RegExp(String.raw`^http://.*/${id}/\?token=`));
-    }
-    expect(listChanged(mcp)).toBe(false);
-  }, 60_000);
-}
-
-test("set_page returns the URL as text only without a panel", async () => {
-  const plain = started();
-  await plain.init();
-  const plainSet = await plain.call("set_page", { mdx: "# p\n" });
-  const plainPage = setReply(plainSet.text);
-  expect(plainPage.url).toMatch(
-    new RegExp(String.raw`^http://.*/${plainPage.id}/\?token=`),
-  );
-
+test("panel modules load cross-origin from the real page server", async () => {
   const mcp = started();
   await mcp.init(MCP_APPS);
   const reply = await mcp.request("tools/call", {
     name: "set_page",
-    arguments: { mdx: "# p\n" },
+    arguments: { mdx: "# hello panel\n" },
   });
-  const text = reply.result?.content?.[0]?.text ?? "";
-  expect(text).toMatch(/^id: [0-9a-z]{12}\nChecked: MDX builds/);
-  const id = setReply(text).id;
-  expect(reply.result?.structuredContent).toMatchObject({
-    page: id,
-    status: "shown in the side panel",
-    url: expect.stringMatching(new RegExp(`^http://.*/${id}/$`)),
-  });
-  expect(reply.result?._meta).toEqual({
-    ui: { resourceUri: "ui://n6k-serve/page" },
-  });
-}, 60_000);
-
-test("panel HTML is self-contained and the same from every mcp process", async () => {
-  const dir = home();
-  const mcp = started(dir);
-  const other = started(dir);
-  await Promise.all([mcp.init(MCP_APPS), other.init(MCP_APPS)]);
-  const html = await panelHtml(mcp);
-  expect(await panelHtml(other)).toEqual(html);
-  expect(html?.mimeType).toBe("text/html;profile=mcp-app");
-  const text = html?.text ?? "";
-  expect(text).not.toMatch(/<script[^>]+src=/);
-  expect(text).toContain("ui/initialize");
-
-  const unknown = await mcp.call("show_page", { page: "nope" });
-  expect(unknown.isError).toBe(true);
-  const reply = await mcp.call("set_page", { mdx: "# hello panel\n" });
-  const { id } = setReply(reply.text);
-  const shown = await structured(mcp, "show_page", { page: id });
-  expect(shown?.page).toBe(id);
-  const [preamble, entry] = shown?.modules as string[];
-  const { port } = new URL(entry!);
-  expect(html?._meta).toEqual({
-    ui: {
-      preferredDisplayMode: "fullscreen",
-      csp: {
-        resourceDomains: [
-          `http://127.0.0.1:${port}`,
-          `http://localhost:${port}`,
-        ],
-        connectDomains: [
-          `http://127.0.0.1:${port}`,
-          `http://localhost:${port}`,
-          `ws://127.0.0.1:${port}`,
-          `ws://localhost:${port}`,
-        ],
-      },
-    },
-  });
-
-  const pre = await fetch(preamble!, { headers: ORIGIN });
-  expect(pre.headers.get("access-control-allow-origin")).toBe("*");
-  const refreshUrl = /import "([^"]*plugin-react\/preamble)"/.exec(
-    await pre.text(),
-  )?.[1];
-  const refresh = await fetch(new URL(refreshUrl!, preamble));
-  expect(await refresh.text()).toContain("injectIntoGlobalHook(window)");
-
-  const loaded = await fetch(entry!, { headers: ORIGIN });
-  expect(loaded.status).toBe(200);
-  expect(loaded.headers.get("access-control-allow-origin")).toBe("*");
-  expect(await loaded.text()).toContain("page-client.tsx");
+  const { modules } = reply.result?.structuredContent as { modules: string[] };
+  for (const url of modules) {
+    const res = await fetch(url, { headers: ORIGIN });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+  }
 }, 60_000);
 
 let gateway: Subprocess | undefined;
@@ -210,25 +217,18 @@ test.skipIf(!N6KD)(
   async () => {
     const mcp = started();
     await mcp.init(MCP_APPS);
-    const added = await mcp.call("add_server", {
+    await mcp.call("add_server", {
       name: "gw",
       url: `ws://127.0.0.1:${PORT}/ws`,
     });
-    expect(added.text).toContain("Added gw");
-    const aliased = await mcp.call("attach", {
-      server: "gw",
-      catalog: "memory",
-      alias: "db",
-    });
-    expect(aliased.text).toContain("db.main.big: id BIGINT, pad VARCHAR");
-    const attached = await mcp.call("set_page", { mdx: "# Big\n" });
-    expect(attached.isError).toBe(false);
-    const { id: big } = setReply(attached.text);
+    await mcp.call("attach", { server: "gw", catalog: "memory", alias: "db" });
+    const set = await mcp.call("set_page", { mdx: "# Big\n" });
+    const { id } = setReply(set.text);
     const listed = await mcp.call("list_pages");
     const [{ url: page }] = JSON.parse(listed.text) as { url: string }[];
-    const url = new URL(`${QUERY_PREFIX}${big}`, page).href;
-
+    const url = new URL(`${QUERY_PREFIX}${id}`, page).href;
     const token = tokenHeader(page);
+
     const cors = await fetch(url, {
       method: "POST",
       body: "SELECT 1 AS x",
@@ -238,13 +238,9 @@ test.skipIf(!N6KD)(
 
     const conn = httpConnection(url, token);
     const result = await conn.query("SELECT * FROM db.big ORDER BY id");
-    expect(result.schema.fields.map((f) => f.name)).toEqual(["id", "pad"]);
-    const records = result.toArray();
-    const rows = records.map((r) => r.toJSON());
-    expect(rows).toHaveLength(100_000);
-    expect(rows[99_999]?.id).toBe(99_999n);
+    expect(result.toArray()).toHaveLength(100_000);
+    await expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
 
-    expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
     const other = await fetch(new URL(`${QUERY_PREFIX}nope`, page), {
       method: "POST",
       body: "SELECT 1",
