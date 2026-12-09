@@ -123,6 +123,7 @@ async function servePage(
   const site: Site = {
     resolve: (pathname) => ({ kind: "page", page, rest: pathname }),
     page: (key) => (key === "" ? page : undefined),
+    list: () => [""],
   };
   const log = stderrLog("page");
   const tokens = new LoginTokens(saved, log);

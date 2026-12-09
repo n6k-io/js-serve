@@ -6,7 +6,7 @@ import { DEV_PANEL_SETUP_ID, type DevPanelSetup } from "./dev-panel-setup";
 
 const setupText = document.querySelector(`#${DEV_PANEL_SETUP_ID}`)?.textContent;
 if (!setupText) throw new Error(`n6k: no #${DEV_PANEL_SETUP_ID}`);
-const { html, result }: DevPanelSetup = JSON.parse(setupText);
+const { html, result, silent }: DevPanelSetup = JSON.parse(setupText);
 
 // No allow-same-origin: the panel runs on an opaque origin, cross-origin to the page server as under a real host.
 const frame = document.createElement("iframe");
@@ -25,8 +25,8 @@ bridge.onopenlink = async ({ url }) => {
   return {};
 };
 bridge.oninitialized = () => {
-  void bridge.sendToolResult(result);
+  if (result) void bridge.sendToolResult(result);
 };
 const view = frame.contentWindow;
 if (!view) throw new Error("n6k: panel frame has no window");
-await bridge.connect(new PostMessageTransport(view, view));
+if (!silent) await bridge.connect(new PostMessageTransport(view, view));

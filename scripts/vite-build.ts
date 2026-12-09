@@ -25,6 +25,7 @@ const CLIENT_ENTRIES = [
   "client/default.ts",
   "client/bare.ts",
   "client/react.ts",
+  "client/dev-chooser.tsx",
 ];
 
 const inputs = (files: string[]) =>

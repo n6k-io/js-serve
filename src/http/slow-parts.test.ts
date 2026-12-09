@@ -66,6 +66,7 @@ beforeAll(async () => {
     {
       resolve: () => ({ kind: "page", page, rest: "/" }),
       page: (key) => (key === "p" ? page : undefined),
+      list: () => ["p"],
     },
     { hostname: "127.0.0.1", port: 0, origins: [], auth: TEST_AUTH, data },
   );

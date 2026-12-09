@@ -174,6 +174,7 @@ function gatedSite(): Site {
     resolve: (pathname) =>
       pathname === "/" ? { kind: "page", page, rest: "/" } : undefined,
     page: (key) => (key === "p" ? page : undefined),
+    list: () => ["p"],
   };
 }
 

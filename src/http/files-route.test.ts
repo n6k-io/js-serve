@@ -22,7 +22,11 @@ function siteWith(key: string, text: string): Site {
     title: "P",
     dataSources: () => ({ data: {}, tokens: {} }),
   };
-  return { resolve: () => {}, page: (k) => (k === key ? page : undefined) };
+  return {
+    resolve: () => {},
+    page: (k) => (k === key ? page : undefined),
+    list: () => [key],
+  };
 }
 
 const allowed = () => false;

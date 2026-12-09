@@ -77,6 +77,7 @@ beforeAll(async () => {
     {
       resolve: () => ({ kind: "page", page, rest: "/" }),
       page: (key) => (key === "" ? page : undefined),
+      list: () => [""],
     },
     {
       hostname: "127.0.0.1",

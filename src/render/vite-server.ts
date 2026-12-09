@@ -56,6 +56,8 @@ export function viteRender(vite: ViteDevServer): PageRender {
     // The preamble stands in for what transformIndexHtml adds to a page.
     start: (layout) =>
       `import ${servedAt(PREAMBLE)};\nexport { start } from ${servedAt(clientSource(layout))};\n`,
+    module: (source) =>
+      `<script type="module">import ${servedAt(PREAMBLE)};\nimport ${servedAt(source)};</script>`,
   };
 }
 

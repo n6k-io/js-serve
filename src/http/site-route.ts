@@ -1,4 +1,6 @@
+import path from "node:path";
 import type { ServerResponse } from "node:http";
+import { SERVE_ROOT } from "../paths";
 import { ANY_PAGE } from "../auth/auth";
 import {
   send,
@@ -19,6 +21,8 @@ export type PageRender = {
   shell: (pathname: string, page: ServedPage) => Promise<string>;
   // Source of the module served at START_PREFIX for a page with this layout.
   start: (layout: string) => string;
+  // A <script> running the client module at this source path, with the client's React.
+  module: (source: string) => string;
 };
 
 const scriptJson = (value: string) =>
@@ -36,6 +40,15 @@ start(${scriptJson(page.key)});</script>`,
       ),
     start: (layout) =>
       `export { start } from ${scriptJson(clientEntry(entries, layout))};\n`,
+    module: (source) => {
+      const url = entries.get(source);
+      if (!url)
+        throw new Error(
+          `no built client for ${path.relative(SERVE_ROOT, source)}`,
+        );
+      return `<script type="module">import ${scriptJson(reactEntry(entries))};
+import ${scriptJson(url)};</script>`;
+    },
   };
 }
 

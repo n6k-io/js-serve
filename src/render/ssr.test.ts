@@ -33,6 +33,7 @@ const page: ServedPage = {
 const site: Site = {
   resolve: () => ({ kind: "page", page, rest: "/" }),
   page: (key) => (key === "" ? page : undefined),
+  list: () => [""],
 };
 
 let server: Server;
