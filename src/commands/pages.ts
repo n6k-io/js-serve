@@ -1,7 +1,7 @@
 import { Option, type Command } from "commander";
 import { SERVER_LOG } from "../log";
-import { LOCK } from "../page-lock";
-import { runPageServer, type PagesOptions } from "../page-server";
+import { LOCK } from "../page-server/lock";
+import { runPageServer, type PagesOptions } from "../page-server/server";
 import { mcpConfigFile, mcpPagesDir } from "../paths";
 import {
   collect,

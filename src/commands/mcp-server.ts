@@ -5,8 +5,8 @@ import {
   lockedServer,
   restartServer as restart,
   type Running,
-} from "../page-server-process";
-import type { ServeOptions } from "../server";
+} from "../page-server/process";
+import type { ServeOptions } from "../http/server";
 
 function uptime(ms: number): string {
   const s = Math.floor(ms / 1000);

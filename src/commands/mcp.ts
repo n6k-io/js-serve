@@ -1,8 +1,8 @@
 import type { Command } from "commander";
 import { MCP_LOG, openLog } from "../log";
-import { startMcp } from "../mcp";
-import { PageServerClient } from "../page-server-client";
-import type { ServeOptions } from "../server";
+import { startMcp } from "../mcp/mcp";
+import { PageServerClient } from "../page-server/client";
+import type { ServeOptions } from "../http/server";
 import { restartServer, serverInfo } from "./mcp-server";
 import {
   pageServerOptions,

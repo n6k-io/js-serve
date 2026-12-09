@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { Command } from "commander";
-import type { ServeOptions } from "../server";
+import type { ServeOptions } from "../http/server";
 
 // Thrown for bad input; cli.ts prints the message and exits 1.
 export class UsageError extends Error {}

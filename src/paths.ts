@@ -7,6 +7,7 @@ export const SERVE_ROOT = path.dirname(
   path.dirname(fileURLToPath(import.meta.url)),
 );
 export const SRC_DIR = path.join(SERVE_ROOT, "src");
+export const RENDER_DIR = path.join(SRC_DIR, "render");
 export const SSR_DIST = path.join(SERVE_ROOT, "dist", "ssr");
 export const CLIENT_DIST = path.join(SERVE_ROOT, "dist", "client");
 export const PANEL_LOADER = path.join(SERVE_ROOT, "dist", "panel", "loader.js");
@@ -60,5 +61,5 @@ export const secretDir = (env: Env = process.env) =>
 export const STATE_DIR = mcpStateDir();
 export const EXTENSION_DIR = path.join(cacheDir(), "duckdb");
 
-export const DEFAULT_LAYOUT = path.join(SRC_DIR, "layouts", "default.tsx");
-export const BARE_LAYOUT = path.join(SRC_DIR, "layouts", "bare.tsx");
+export const DEFAULT_LAYOUT = path.join(RENDER_DIR, "layouts", "default.tsx");
+export const BARE_LAYOUT = path.join(RENDER_DIR, "layouts", "bare.tsx");

@@ -1,4 +1,4 @@
-import { openInstance, sql } from "./data-duckdb";
+import { openInstance, sql } from "./data/duckdb";
 import { messageOf } from "./errors";
 import type { Logger } from "./log";
 

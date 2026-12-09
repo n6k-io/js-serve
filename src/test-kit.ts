@@ -2,8 +2,8 @@ import type { ServerResponse } from "node:http";
 import { Writable } from "node:stream";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { pino } from "pino";
-import { createMcp } from "./mcp";
-import type { PageServerClient } from "./page-server-client";
+import { createMcp } from "./mcp/mcp";
+import type { PageServerClient } from "./page-server/client";
 
 export const MCP_APPS = {
   extensions: {

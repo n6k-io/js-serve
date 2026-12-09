@@ -1,26 +1,26 @@
 import path from "node:path";
-import { Auth, TOKEN_PARAM } from "../auth";
+import { Auth, TOKEN_PARAM } from "../auth/auth";
 import { existsSync, readFileSync } from "node:fs";
 import type { Command } from "commander";
 import { parseAttachUrls } from "@n6k.io/build/pipeline";
-import { DataArgError, resolveData, type DataSource } from "../data-args";
-import { DataCore, sessionData, sourcesConfig } from "../data-core";
-import { sourceUrl } from "../files-route";
-import { LoginTokens } from "../login-tokens";
-import { OidcLogins } from "../oidc";
+import { DataArgError, resolveData, type DataSource } from "../data/args";
+import { DataCore, sessionData, sourcesConfig } from "../data/core";
+import { sourceUrl } from "../http/files-route";
+import { LoginTokens } from "../auth/login-tokens";
+import { OidcLogins } from "../auth/oidc";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
 import { stderrLog } from "../log";
-import { SavedLogins, scopeOf } from "../saved-logins";
-import { AUTH_PREFIX, CALLBACK_PATH } from "../sign-in";
+import { SavedLogins, scopeOf } from "../auth/saved-logins";
+import { AUTH_PREFIX, CALLBACK_PATH } from "../auth/sign-in";
 import { nativeOrReason } from "../native";
 import {
   startServer,
   type ServeOptions,
   type ServedPage,
   type Site,
-} from "../server";
-import type { DataSources } from "../vite-plugin";
-import { watchFile } from "../watch";
+} from "../http/server";
+import type { DataSources } from "../render/vite-plugin";
+import { watchFile } from "../page-server/watch";
 import {
   serveOptions,
   usage,
