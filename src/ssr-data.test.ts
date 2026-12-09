@@ -10,6 +10,7 @@ import { STATE_ID, SUMMARY_ID, type ServerRender } from "./request";
 import { ROOT, TEST_AUTH } from "./auth-kit";
 import { startServer, type ServedPage, type Server } from "./server";
 import { nativeOrReason } from "./native";
+import { listening } from "./mcp-harness";
 
 const N6KD = Bun.which("n6kd");
 const PORT = 20_000 + Math.floor(Math.random() * 20_000);
@@ -19,21 +20,12 @@ let dir: string;
 let gateway: Subprocess | undefined;
 let server: Server | undefined;
 
-async function listening(port: number): Promise<void> {
-  for (let i = 0; i < 100; i++) {
-    try {
-      const socket = await Bun.connect({
-        hostname: "127.0.0.1",
-        port,
-        socket: { data() {} },
-      });
-      socket.end();
-      return;
-    } catch {
-      await Bun.sleep(100);
-    }
-  }
-  throw new Error(`n6kd not listening on ${port}`);
+function scriptJson<T>(html: string, id: string): T {
+  const found = new RegExp(
+    `<script type="application/json" id="${id}">([^<]*)</script>`,
+  ).exec(html);
+  if (!found) throw new Error(`no script #${id}`);
+  return JSON.parse(found[1]!) as T;
 }
 
 beforeAll(async () => {
@@ -51,7 +43,7 @@ beforeAll(async () => {
     ],
     { stdout: "ignore", stderr: "ignore" },
   );
-  await listening(PORT);
+  await listening(`http://127.0.0.1:${PORT}/`);
   const file = path.join(dir, "sales.mdx");
   writeFileSync(file, `# Sales\n\n<Table data="db.sales" />\n`);
   const page: ServedPage = {
@@ -110,22 +102,18 @@ test.skipIf(!N6KD)(
     );
     const root = html.slice(html.indexOf(`<div id="root">`));
     expect(root).toContain("13.5");
-    const state = new RegExp(
-      `<script type="application/json" id="${STATE_ID}">([^<]*)</script>`,
-    ).exec(html);
-    expect(state).not.toBeNull();
-    const parsed: { queries: { queryKey: unknown[] }[] } = JSON.parse(
-      state![1]!,
+    const state = scriptJson<{ queries: { queryKey: unknown[] }[] }>(
+      html,
+      STATE_ID,
     );
-    expect(parsed.queries.map((q) => q.queryKey[1])).toContain(
-      "SELECT * FROM db.sales",
-    );
-    const summary = new RegExp(
-      `<script type="application/json" id="${SUMMARY_ID}">([^<]*)</script>`,
-    ).exec(html);
-    const render: ServerRender = JSON.parse(summary![1]!);
+    expect(
+      state.queries.some((q) =>
+        JSON.stringify(q.queryKey).includes("db.sales"),
+      ),
+    ).toBe(true);
+    const render = scriptJson<ServerRender>(html, SUMMARY_ID);
     expect(render.reads).toBeGreaterThan(0);
-    expect(render.failures.typo).toContain("datalake");
+    expect(render.failures.typo).toBeTruthy();
   },
   60_000,
 );

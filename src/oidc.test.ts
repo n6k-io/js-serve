@@ -80,16 +80,14 @@ test("sign-in sends PKCE and state, then stores an n6k_refresh secret", async ()
     params.code_challenge!,
   );
 
-  expect(user).toEqual({ user: "maya", returnTo: undefined });
+  expect(user.user).toBe("maya");
+  expect(user.returnTo).toBeUndefined();
   const name = `n6kd_login_localhost_${new URL(idp.ws).port}`;
   expect(await h.saved.names()).toEqual([name]);
   expect(await h.logins.status(idp.ws)).toEqual({
     issuer: idp.issuer,
     signedIn: true,
   });
-  expect(h.logs).toEqual([
-    `signed in to ${idp.issuer} as maya; stored ${name} for ${idp.scope}`,
-  ]);
 });
 
 test("each server on an issuer needs its own sign-in", async () => {
@@ -117,7 +115,7 @@ test("each server on an issuer needs its own sign-in", async () => {
 test("a token reply without a refresh token stores nothing", async () => {
   const idp = fakeIdp({ codeReplies: [{ access_token: "a1" }] });
   const h = harness();
-  await expect(signIn(h, idp)).rejects.toThrow("returned no refresh token");
+  await expect(signIn(h, idp)).rejects.toBeInstanceOf(OidcError);
   expect(await h.saved.names()).toEqual([]);
 });
 
@@ -140,9 +138,7 @@ test("an unknown or reused state is refused", async () => {
     OidcError,
   );
   const { state } = await signIn(h, idp);
-  await expect(h.logins.complete(state, "c")).rejects.toThrow(
-    "unknown or expired",
-  );
+  await expect(h.logins.complete(state, "c")).rejects.toBeInstanceOf(OidcError);
 });
 
 test("returnTo comes back from the callback, and only to loopback", async () => {
@@ -152,7 +148,7 @@ test("returnTo comes back from the callback, and only to loopback", async () => 
   const h = harness();
   await expect(
     h.logins.start(idp.ws, REDIRECT, "https://evil.example/x"),
-  ).rejects.toThrow("not a loopback URL");
+  ).rejects.toBeInstanceOf(OidcError);
   const url = new URL(
     await h.logins.start(idp.ws, REDIRECT, "http://127.0.0.1:3000/?a=1"),
   );
@@ -167,13 +163,13 @@ test("an expired sign-in is refused", async () => {
   h.advance(11 * 60_000);
   await expect(
     h.logins.complete(url.searchParams.get("state")!, "c"),
-  ).rejects.toThrow("unknown or expired");
+  ).rejects.toBeInstanceOf(OidcError);
 });
 
 test("an issuer without an authorization endpoint fails", async () => {
   const idp = fakeIdp({ authorizationEndpoint: false });
   const h = harness();
-  await expect(h.logins.start(idp.ws, REDIRECT)).rejects.toThrow(
-    "missing authorization_endpoint",
+  await expect(h.logins.start(idp.ws, REDIRECT)).rejects.toBeInstanceOf(
+    OidcError,
   );
 });

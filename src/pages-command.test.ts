@@ -2,15 +2,17 @@ import { afterEach, expect, test } from "bun:test";
 import path from "node:path";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
+import { Command } from "commander";
+import { UsageError, pageServerOptions } from "./commands/options";
+import { registerPages } from "./commands/pages";
 import {
   GRACE_MS,
+  homeEnv,
+  listening,
   lockFile,
-  serverStatus,
-  setReply,
-  spawnMcp,
+  rootHeader,
   stopPageServer,
   tempHome,
-  rootHeader,
 } from "./mcp-harness";
 
 const CLI = path.join(import.meta.dir, "cli.ts");
@@ -31,25 +33,6 @@ function dirs(): { home: string; pages: string } {
   return { home, pages };
 }
 
-function homeEnv(home: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env))
-    if (v !== undefined && !k.startsWith("XDG_")) env[k] = v;
-  return { ...env, HOME: home, N6K_UI_GRACE_MS: String(GRACE_MS) };
-}
-
-async function listening(base: string): Promise<void> {
-  for (let i = 0; i < 300; i++) {
-    try {
-      await fetch(new URL("favicon.ico", base));
-      return;
-    } catch {
-      await Bun.sleep(100);
-    }
-  }
-  throw new Error(`pages not listening at ${base}`);
-}
-
 const status = (base: string, page: string, headers = {}) =>
   fetch(new URL(`${page}/`, base), { headers }).then((r) => r.status);
 
@@ -66,11 +49,15 @@ test("pages by hand: serves --pages-dir, follows its files, writes no lock, outl
   const port = 20_000 + Math.floor(Math.random() * 20_000);
   const proc = Bun.spawn(
     ["bun", CLI, "pages", "--pages-dir", pages, "--port", String(port)],
-    { env: homeEnv(home), stdout: "ignore", stderr: "ignore" },
+    {
+      env: { ...homeEnv(home), N6K_UI_GRACE_MS: String(GRACE_MS) },
+      stdout: "ignore",
+      stderr: "ignore",
+    },
   );
   cleanup.push(() => proc.kill());
   const base = `http://127.0.0.1:${port}/`;
-  await listening(base);
+  await listening(base, 30_000);
   expect(existsSync(lockFile(home))).toBe(false);
   const root = rootHeader(home);
   const health = await fetch(new URL("_n6k/control/health", base), {
@@ -94,25 +81,27 @@ test("pages by hand: serves --pages-dir, follows its files, writes no lock, outl
 }, 60_000);
 
 test("--exit-when-idle and --lock need --control", async () => {
-  const { home } = dirs();
-  for (const flag of [["--exit-when-idle"], ["--lock", "x.lock"]]) {
-    const proc = Bun.spawn(["bun", CLI, "pages", ...flag], {
-      env: homeEnv(home),
-      stdout: "ignore",
-      stderr: "pipe",
+  for (const flags of [["--exit-when-idle"], ["--lock", "x.lock"]]) {
+    const program = new Command().exitOverride();
+    registerPages(program, {
+      version: "0",
+      exit: () => {
+        throw new Error("exited");
+      },
     });
-    expect(await proc.exited).toBe(1);
-    expect(await new Response(proc.stderr).text()).toContain("needs --control");
+    await expect(
+      program.parseAsync(["pages", ...flags], { from: "user" }),
+    ).rejects.toThrow(UsageError);
   }
 });
 
-test("mcp --pages-dir starts pages on that dir", async () => {
-  const { home, pages } = dirs();
-  const mcp = spawnMcp(home, ["--pages-dir", pages]);
-  cleanup.push(() => mcp.proc.kill());
-  await mcp.init();
-  const set = await mcp.call("set_page", { mdx: "# p\n" });
-  const { id } = setReply(set.text);
-  expect(existsSync(path.join(pages, `${id}.mdx`))).toBe(true);
-  expect(await serverStatus(home)).toContain(pages);
-}, 60_000);
+test("--pages-dir reaches the page server's options as an absolute path", () => {
+  const options = pageServerOptions({
+    port: "0",
+    host: "127.0.0.1",
+    origin: [],
+    ssr: true,
+    pagesDir: "some/pages",
+  });
+  expect(options.pagesDir).toBe(path.resolve("some/pages"));
+});

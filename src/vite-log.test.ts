@@ -1,24 +1,35 @@
-import { expect, test } from "bun:test";
-import path from "node:path";
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { stderrLogger } from "./vite-log";
 
-test("stderrLogger keeps stdout empty and drops messages below its level", async () => {
-  const proc = Bun.spawn(
-    [
-      process.execPath,
-      "-e",
-      `const { stderrLogger } = await import(${JSON.stringify(path.join(import.meta.dir, "vite-log.ts"))});
-const log = stderrLogger("warn");
-log.info("INFO"); log.warn("WARN"); log.error("ERROR");`,
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  expect(stdout).toBe("");
-  expect(stderr).toContain("WARN");
-  expect(stderr).toContain("ERROR");
-  expect(stderr).not.toContain("INFO");
+const spies: { mockRestore(): void }[] = [];
+afterEach(() => {
+  for (const spy of spies.splice(0)) spy.mockRestore();
+});
+
+function capture(method: "log" | "info" | "warn" | "error") {
+  const spy = spyOn(console, method).mockImplementation(() => {});
+  spies.push(spy);
+  return () => spy.mock.calls.map((args) => args.join(" ")).join("\n");
+}
+
+test("stderrLogger writes nothing to stdout and drops messages below its level", () => {
+  const stdout = [capture("log"), capture("info")];
+  const warned = capture("warn");
+  const errored = capture("error");
+  const log = stderrLogger("warn");
+  log.info("INFO");
+  log.warn("WARN");
+  log.error("ERROR");
+  for (const out of stdout) expect(out()).toBe("");
+  expect(warned()).toContain("WARN");
+  expect(errored()).toContain("ERROR");
+  expect(warned() + errored()).not.toContain("INFO");
+});
+
+test("stderrLogger sends info to stderr", () => {
+  const stdout = capture("log");
+  const errored = capture("error");
+  stderrLogger("info").info("INFO");
+  expect(stdout()).toBe("");
+  expect(errored()).toContain("INFO");
 });

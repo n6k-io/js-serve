@@ -31,7 +31,7 @@ export function tempHome(): string {
 }
 
 // Without the XDG_* variables, every n6k directory of the spawned process is under HOME.
-function homeEnv(home: string): Record<string, string> {
+export function homeEnv(home: string): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env))
     if (v !== undefined && !k.startsWith("XDG_")) env[k] = v;
@@ -92,7 +92,7 @@ export function spawnMcp(
     },
   });
   const lines: string[] = [];
-  const waiting = new Map<number, (reply: Reply) => void>();
+  const waiting = new Map<number, PromiseWithResolvers<Reply>>();
   let nextId = 1;
 
   void (async () => {
@@ -105,10 +105,20 @@ export function spawnMcp(
         const line = buf.slice(0, nl);
         buf = buf.slice(nl + 1);
         lines.push(line);
-        const msg: Reply = JSON.parse(line);
-        waiting.get(msg.id)?.(msg);
+        let msg: Reply;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        waiting.get(msg.id)?.resolve(msg);
+        waiting.delete(msg.id);
       }
     }
+    const code = await proc.exited;
+    for (const { reject } of waiting.values())
+      reject(new Error(`mcp exited with ${code}`));
+    waiting.clear();
   })();
 
   const send = (msg: object) => {
@@ -118,9 +128,10 @@ export function spawnMcp(
 
   const request = (method: string, params: object): Promise<Reply> => {
     const id = nextId++;
-    const reply = new Promise<Reply>((resolve) => waiting.set(id, resolve));
+    const reply = Promise.withResolvers<Reply>();
+    waiting.set(id, reply);
     send({ id, method, params });
-    return reply;
+    return reply.promise;
   };
 
   const call = async (name: string, args: object = {}) => {
@@ -151,7 +162,21 @@ export async function settled(mcp: Mcp, name: string, args: object = {}) {
     const reply = await mcp.call(name, args);
     if (!reply.text.startsWith("page server still starting")) return reply;
     if (Date.now() > deadline) return reply;
+    await Bun.sleep(100);
   }
+}
+
+export async function listening(url: string, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const up = await fetch(url).then(
+      () => true,
+      () => false,
+    );
+    if (up) return;
+    await Bun.sleep(50);
+  }
+  throw new Error(`nothing listening at ${url}`);
 }
 
 // set_page's reply: `id: <id>`, then the page's URL when the host has no panel.
