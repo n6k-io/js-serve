@@ -1,6 +1,6 @@
 // Renders the MCP panel the way a web host does (outer sandbox frame on a second origin,
-// inner frame with the ui:// HTML) in headless Chrome, against a cold Vite cache.
-// Run with `bun run test:panel`; needs Chrome (CHROME=path to override).
+// inner frame with the ui:// HTML) in headless Chrome: the built client, or with --dev
+// Vite's against a cold cache. Run with `bun run test:panel`; needs Chrome (CHROME=path to override).
 import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -14,6 +14,7 @@ import {
 const CHROME =
   process.env.CHROME ??
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const DEV = process.argv.includes("--dev");
 const MARKER = "panel-check-zq7";
 const SCAN_WAIT_MS = 10_000;
 const RENDER_TIMEOUT_MS = 60_000;
@@ -80,7 +81,9 @@ async function cdp(port: number): Promise<Cdp> {
 const home = tempHome();
 const cacheDir = mkdtempSync(path.join(os.tmpdir(), "n6k-vite-cache-"));
 const profile = mkdtempSync(path.join(os.tmpdir(), "n6k-chrome-"));
-const mcp = spawnMcp(home, [], { N6K_VITE_CACHE_DIR: cacheDir });
+const mcp = spawnMcp(home, DEV ? ["--dev"] : [], {
+  N6K_VITE_CACHE_DIR: cacheDir,
+});
 let chrome: ReturnType<typeof Bun.spawn> | undefined;
 let failed = false;
 const check = (ok: boolean, what: string) => {
@@ -91,7 +94,7 @@ const check = (ok: boolean, what: string) => {
 try {
   await mcp.init(MCP_APPS);
   // The bug needs Vite's startup dependency scan to finish before the panel loads.
-  await Bun.sleep(SCAN_WAIT_MS);
+  if (DEV) await Bun.sleep(SCAN_WAIT_MS);
   const set = await mcp.request("tools/call", {
     name: "set_page",
     arguments: {

@@ -43,20 +43,16 @@ for (const app of [undefined, true, false]) {
   }
 }
 
-test("set_page with the panel returns the page and its modules", async () => {
+test("set_page with the panel returns the page and its client", async () => {
   const { client } = await connect(undefined, MCP_APPS);
   const reply = await client.callTool({
     name: "set_page",
     arguments: { mdx: "# p\n" },
   });
-  const content = reply.structuredContent as {
-    page: string;
-    modules: string[];
-  };
+  const content = reply.structuredContent as { page: string; client: string };
   expect(reply._meta).toMatchObject({ ui: { resourceUri: PANEL_URI } });
   expect(content.page).toMatch(/^[0-9a-z]{12}$/);
-  expect(content.modules.length).toBeGreaterThan(0);
-  for (const m of content.modules) expect(m.startsWith(BASE)).toBe(true);
+  expect(content.client.startsWith(BASE)).toBe(true);
 });
 
 test("set_page without the panel returns the page URL", async () => {
@@ -115,7 +111,7 @@ function started(): Mcp {
   return mcp;
 }
 
-test("panel modules load cross-origin from the real page server", async () => {
+test("the panel client and what it imports load cross-origin from the real page server", async () => {
   const mcp = started();
   await mcp.init(MCP_APPS);
   await settled(mcp, "list_pages");
@@ -123,12 +119,15 @@ test("panel modules load cross-origin from the real page server", async () => {
     name: "set_page",
     arguments: { mdx: "# hello panel\n" },
   });
-  const { modules } = reply.result?.structuredContent as { modules: string[] };
-  for (const url of modules) {
-    const res = await fetch(url, { headers: ORIGIN });
-    expect(res.status).toBe(200);
-    expect(res.headers.get("access-control-allow-origin")).toBe("*");
-  }
+  const { client } = reply.result?.structuredContent as { client: string };
+  const start = await fetch(client, { headers: ORIGIN });
+  expect(start.status).toBe(200);
+  expect(start.headers.get("access-control-allow-origin")).toBe("*");
+  const imported = /from "([^"]+)"/.exec(await start.text())?.[1];
+  expect(imported).toBeDefined();
+  const built = await fetch(new URL(imported!, client), { headers: ORIGIN });
+  expect(built.status).toBe(200);
+  expect(built.headers.get("access-control-allow-origin")).toBe("*");
 }, 60_000);
 
 let gateway: Subprocess | undefined;

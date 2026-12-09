@@ -22,7 +22,7 @@
     "build": "bun --bun tsdown && bun scripts/vite-build.ts",
     "prepack": "bun run build",
     "test": "bun test",
-    "test:panel": "bun scripts/panel-check/index.ts",
+    "test:panel": "bun scripts/panel-check/index.ts && bun scripts/panel-check/index.ts --dev",
     "eval": "N6K_EVALS=1 bun test evals",
     "tags": "bun scripts/tag-release.ts",
     "typecheck": "tsc --noEmit",

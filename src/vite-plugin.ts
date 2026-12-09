@@ -95,6 +95,7 @@ export const N6K_OPTIMIZE_DEPS = {
     path.join(SRC_DIR, "root.tsx"),
     path.join(SRC_DIR, "mdx-components.tsx"),
     path.join(SRC_DIR, "page-client.tsx"),
+    path.join(SRC_DIR, "client", "*.ts"),
     MDX_PAGE,
   ],
   include: [

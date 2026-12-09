@@ -1,44 +1,27 @@
-import path from "node:path";
-import { build, type Rollup } from "vite";
-import { SERVE_ROOT, SRC_DIR } from "../paths";
-import { stderrLogger } from "../vite-log";
+import { readFile } from "node:fs/promises";
+import { PANEL_LOADER } from "../paths";
+import { codeOf } from "../errors";
 
-const LOADER = path.join(SRC_DIR, "mcp-app", "loader.ts");
-
-async function bundleLoader(): Promise<string> {
-  const out = await build({
-    root: SERVE_ROOT,
-    configFile: false,
-    envDir: false,
-    publicDir: false,
-    // Also keeps Vite's build progress, which bypasses the logger, off stdout.
-    logLevel: "warn",
-    customLogger: stderrLogger("warn"),
-    mode: "production",
-    build: {
-      write: false,
-      minify: true,
-      modulePreload: false,
-      rolldownOptions: {
-        input: LOADER,
-        output: { format: "es", codeSplitting: false },
-      },
-    },
-  });
-  const outputs = Array.isArray(out) ? out : [out];
-  const chunk = outputs
-    .flatMap((o) => ("output" in o ? o.output : []))
-    .find((f): f is Rollup.OutputChunk => f.type === "chunk" && f.isEntry);
-  if (!chunk) throw new Error("panel loader: no entry chunk");
-  return chunk.code;
+async function builtLoader(): Promise<string> {
+  try {
+    return await readFile(PANEL_LOADER, "utf8");
+  } catch (err) {
+    if (codeOf(err) !== "ENOENT") throw err;
+    throw new Error(
+      `no built panel loader at ${PANEL_LOADER}: run bun run build, or pass --dev`,
+      { cause: err },
+    );
+  }
 }
 
 let html: Promise<string> | undefined;
 
 // Self-contained like the SDK's examples: the view connects to the host before anything loads from this server.
-export function panelHtml(): Promise<string> {
-  html ??= bundleLoader().then(
-    (code) => `<!doctype html>
+export function panelHtml(dev: boolean): Promise<string> {
+  html ??= (
+    dev ? import("./panel-bundle").then((m) => m.bundleLoader()) : builtLoader()
+  ).then(
+    (loader) => `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -46,7 +29,7 @@ export function panelHtml(): Promise<string> {
   </head>
   <body>
     <div id="root"></div>
-    <script type="module">${code.replaceAll("</script", String.raw`<\/script`)}</script>
+    <script type="module">${loader.replaceAll("</script", String.raw`<\/script`)}</script>
   </body>
 </html>`,
     (err: unknown) => {

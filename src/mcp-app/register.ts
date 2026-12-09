@@ -1,4 +1,3 @@
-import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/server";
 import {
   RESOURCE_MIME_TYPE,
@@ -10,16 +9,10 @@ import {
 import { z } from "zod";
 import type { PageServerClient } from "../page-server-client";
 import { PagesError } from "../pages";
-import { SERVE_ROOT, SRC_DIR } from "../paths";
-import { entryUrl } from "../vite-plugin";
+import { START_PREFIX } from "../request";
 import { panelHtml } from "./panel-html";
 
 const PANEL_URI = "ui://n6k-serve/page";
-const PREAMBLE = path
-  .relative(SERVE_ROOT, path.join(SRC_DIR, "mcp-app", "preamble.ts"))
-  .split(path.sep)
-  .join("/");
-
 // The panel loads its modules from this server; hosts block origins its CSP does not list.
 function panelCsp(base: string) {
   const { port } = new URL(base);
@@ -40,7 +33,6 @@ export const PANEL_META = {
 };
 
 export function shown(base: string, token: string, page: string, text: string) {
-  const modules = [PREAMBLE, entryUrl(page)].map((m) => new URL(m, base).href);
   return {
     content: [{ type: "text" as const, text }],
     structuredContent: {
@@ -48,7 +40,7 @@ export function shown(base: string, token: string, page: string, text: string) {
       status: "shown in the side panel",
       url: new URL(`${page}/`, base).href,
       token,
-      modules,
+      client: new URL(START_PREFIX + encodeURIComponent(page), base).href,
     },
     _meta: { ui: { resourceUri: PANEL_URI } },
   };
@@ -90,7 +82,7 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient) {
         {
           uri: PANEL_URI,
           mimeType: RESOURCE_MIME_TYPE,
-          text: await panelHtml(),
+          text: await panelHtml(pages.dev),
           _meta: {
             ui: {
               preferredDisplayMode: "fullscreen",

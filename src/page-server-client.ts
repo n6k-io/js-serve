@@ -29,6 +29,10 @@ export class PageServerClient {
     private readonly log?: Logger,
   ) {}
 
+  get dev(): boolean {
+    return this.options.dev === true;
+  }
+
   async baseUrl(): Promise<string> {
     const lock = await this.ready();
     return lock.url;

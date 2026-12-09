@@ -4,6 +4,7 @@ import {
   isRunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
+import { clientSource } from "./client-route";
 import type { PageEvents } from "./events-route";
 import { SERVE_NODE_MODULES, SERVE_ROOT, SRC_DIR } from "./paths";
 import {
@@ -38,6 +39,14 @@ export function viteModules(vite: ViteDevServer): SsrLoader {
   };
 }
 
+// The URL Vite serves a file under SERVE_ROOT at.
+const servedAt = (file: string) =>
+  JSON.stringify(
+    "/" + path.relative(SERVE_ROOT, file).split(path.sep).join("/"),
+  );
+
+const PREAMBLE = path.join(SRC_DIR, "mcp-app", "preamble.ts");
+
 export function viteRender(vite: ViteDevServer): PageRender {
   return {
     load: viteModules(vite),
@@ -49,6 +58,9 @@ export function viteRender(vite: ViteDevServer): PageRender {
           `<script type="module" src="${entryUrl(page.key)}"></script>`,
         ),
       ),
+    // The preamble stands in for what transformIndexHtml adds to a page.
+    start: (layout) =>
+      `import ${servedAt(PREAMBLE)};\nexport { start } from ${servedAt(clientSource(layout))};\n`,
   };
 }
 

@@ -24,6 +24,9 @@ export const RELOAD_EVENT = "n6k:reload";
 // A page's Tailwind CSS; gated like PAGE_PREFIX.
 export const CSS_PREFIX = "/_n6k/css/";
 
+// A module exporting start(key) for the page's client: the MCP panel imports it. Ungated: it carries no page content.
+export const START_PREFIX = "/_n6k/start/";
+
 // The page's CSS element: inlined by the server render, else filled by the client from CSS_PREFIX.
 export const SSR_STYLE_ATTR = "data-n6k-ssr";
 export const SSR_STYLE = `style[${SSR_STYLE_ATTR}]`;

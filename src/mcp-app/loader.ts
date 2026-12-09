@@ -40,13 +40,6 @@ function stringField(content: unknown, key: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function modulesOf(content: unknown): string[] | undefined {
-  if (typeof content !== "object" || content === null) return undefined;
-  if (!("modules" in content) || !Array.isArray(content.modules))
-    return undefined;
-  return content.modules.filter((m): m is string => typeof m === "string");
-}
-
 async function signInsFor({ base, page, token }: Shown): Promise<SignIn[]> {
   const res = await fetch(
     new URL(SIGN_IN_PREFIX + encodeURIComponent(page), base),
@@ -117,16 +110,11 @@ async function signOut(at: Shown): Promise<void> {
 app.ontoolresult = async (result) => {
   const turn = ++shown;
   const content = result.structuredContent;
-  const modules = modulesOf(content);
+  const client = stringField(content, "client");
   const page = stringField(content, "page");
   const url = stringField(content, "url");
   const token = stringField(content, "token");
-  if (
-    !modules?.length ||
-    page === undefined ||
-    url === undefined ||
-    token === undefined
-  )
+  if (!client || page === undefined || url === undefined || token === undefined)
     return fail("n6k: no page in tool result");
   const at: Shown = { base: new URL("/", url).href, page, token, turn };
   try {
@@ -136,7 +124,12 @@ app.ontoolresult = async (result) => {
       [PANEL_FLAG]: token,
       [PANEL_SIGN_OUT]: () => signOut(at),
     });
-    for (const module of modules) await import(/* @vite-ignore */ module);
+    const start: unknown = Reflect.get(
+      await import(/* @vite-ignore */ client),
+      "start",
+    );
+    if (typeof start !== "function") throw new Error(`${client}: no start`);
+    await start(page);
   } catch (err) {
     fail(`n6k: ${messageOf(err)}`);
   }

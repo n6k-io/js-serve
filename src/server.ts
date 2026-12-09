@@ -27,7 +27,7 @@ import {
   serveSignIns,
   serveStatus,
 } from "./sign-in-route";
-import { serveSite, type PageRender } from "./site-route";
+import { serveSite, serveStart, type PageRender } from "./site-route";
 import { startPlainServer } from "./plain-server";
 import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender, type RenderCheck } from "./ssr";
@@ -35,7 +35,7 @@ import type { SsrLoader } from "./ssr-modules";
 import { serveQuery } from "./query-route";
 import { QUERY_PREFIX } from "./query-wire";
 import { NO_DATA, type ServerData } from "./server-data";
-import { CSS_PREFIX, EVENTS_PREFIX } from "./request";
+import { CSS_PREFIX, EVENTS_PREFIX, START_PREFIX } from "./request";
 import type { PageSource } from "./vite-plugin";
 
 export type ServedPage = PageSource & { title: string };
@@ -173,6 +173,7 @@ export function routeHandler(
     ],
     [EVENTS_PREFIX, (res, key, refused) => events.serve(res, key, refused)],
     [CSS_PREFIX, (res, key, refused) => serveCss(site, res, key, refused)],
+    [START_PREFIX, (res, key) => serveStart(site, render, res, key)],
     [
       SOURCE_PREFIX,
       (res, key, refused) => serveSource(site, res, key, refused),

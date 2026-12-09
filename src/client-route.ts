@@ -13,7 +13,7 @@ const TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
 };
 
-// Built-client entry per layout source path, as URLs under CLIENT_PREFIX.
+// Built-client entry per client source path, as URLs under CLIENT_PREFIX.
 export type ClientEntries = Map<string, string>;
 
 export function readClientEntries(): ClientEntries {
@@ -25,20 +25,20 @@ export function readClientEntries(): ClientEntries {
     JSON.parse(readFileSync(MANIFEST, "utf8"));
   const entries: ClientEntries = new Map();
   for (const [source, chunk] of Object.entries(manifest)) {
-    if (!chunk.isEntry) continue;
-    const layout = path.join(
-      SRC_DIR,
-      "layouts",
-      path.basename(source).replace(/\.ts$/, ".tsx"),
-    );
-    entries.set(layout, CLIENT_PREFIX + chunk.file);
+    if (chunk.isEntry)
+      entries.set(path.join(SERVE_ROOT, source), CLIENT_PREFIX + chunk.file);
   }
   if (entries.size === 0) throw new Error(`${MANIFEST}: no client entries`);
   return entries;
 }
 
+// The client entry source that mounts pages with this layout.
+export function clientSource(layout: string): string {
+  return path.join(SRC_DIR, "client", `${path.basename(layout, ".tsx")}.ts`);
+}
+
 export function clientEntry(entries: ClientEntries, layout: string): string {
-  const url = entries.get(layout);
+  const url = entries.get(clientSource(layout));
   if (!url)
     throw new Error(
       `no built client for layout ${path.relative(SERVE_ROOT, layout)}`,

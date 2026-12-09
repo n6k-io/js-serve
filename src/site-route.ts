@@ -17,6 +17,8 @@ import { clientEntry, type ClientEntries } from "./client-route";
 export type PageRender = {
   load: SsrLoader;
   shell: (pathname: string, page: ServedPage) => Promise<string>;
+  // Source of the module served at START_PREFIX for a page with this layout.
+  start: (layout: string) => string;
 };
 
 const scriptJson = (value: string) =>
@@ -31,7 +33,23 @@ export function builtRender(entries: ClientEntries): PageRender {
         `<script type="module">import { start } from ${scriptJson(clientEntry(entries, page.layout))};
 start(${scriptJson(page.key)});</script>`,
       ),
+    start: (layout) =>
+      `export { start } from ${scriptJson(clientEntry(entries, layout))};\n`,
   };
+}
+
+export function serveStart(
+  site: Site,
+  render: PageRender,
+  res: ServerResponse,
+  key: string,
+): void {
+  const page = site.page(decodeURIComponent(key));
+  if (!page) return send(res, 404, `no page ${key}`);
+  send(res, 200, render.start(page.layout), {
+    "Content-Type": "text/javascript; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
 }
 
 export async function serveSite(
