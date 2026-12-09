@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { RENDER_DIR } from "../paths";
-import { SSR_STYLE_ATTR } from "../request";
+import { ROOT_CSS_ATTR, SSR_STYLE_ATTR } from "../request";
 import { ROOT, TEST_AUTH } from "../auth/kit";
 import {
   startServer,
@@ -31,7 +31,8 @@ const page: ServedPage = {
   }),
 };
 const site: Site = {
-  resolve: () => ({ kind: "page", page, rest: "/" }),
+  resolve: (pathname) =>
+    pathname === "/" ? { kind: "page", page, rest: "/" } : undefined,
   page: (key) => (key === "" ? page : undefined),
   list: () => [""],
 };
@@ -99,6 +100,37 @@ test("--no-ssr serves the page's shell", async () => {
   expect(res.status).toBe(200);
   expect(await res.body()).toBe(await render.shell("/", page));
 });
+
+const rootCssOf = async (html: string, base: string) => {
+  const href = new RegExp(`<link [^>]*${ROOT_CSS_ATTR} href="([^"]+)"`).exec(
+    html,
+  )?.[1];
+  if (!href) throw new Error("no root CSS link");
+  const res = await fetch(new URL(href, base), {
+    headers: { ...ROOT, Accept: "text/css" },
+  });
+  return { type: res.headers.get("content-type"), css: await res.text() };
+};
+
+test("built and Vite pages link the root CSS", async () => {
+  const dev = await startServer(site, {
+    hostname: "127.0.0.1",
+    port: 0,
+    origins: [],
+    auth: TEST_AUTH,
+    dev: true,
+  });
+  try {
+    for (const url of [server.url, dev.url]) {
+      const { type, css } = await rootCssOf(await get(url), url);
+      expect(type).toStartWith("text/css");
+      expect(css).toContain(".sticky");
+      expect(css).toContain(".n6k-source");
+    }
+  } finally {
+    await dev.stop();
+  }
+}, 60_000);
 
 test("dist/ssr renders the same markup as Vite", async () => {
   const dev = await startServer(site, {

@@ -3,7 +3,7 @@ import type { ServerResponse } from "node:http";
 import { send, type Refused, type Serving, type Site } from "./server";
 import type { PageRender } from "./site-route";
 import { RENDER_DIR } from "../paths";
-import { pageCss } from "../render/css";
+import { rootCssLink } from "../render/ssr";
 import { START_PREFIX } from "../request";
 import { tokenPage } from "../auth/sign-in-route";
 import { escapeHtml } from "../auth/sign-in";
@@ -163,7 +163,6 @@ async function serveDevChooser(
     key,
     title: site.page(key)?.title ?? key,
   }));
-  const css = await pageCss(CHOOSER, CHOOSER);
   send(
     res,
     200,
@@ -173,7 +172,7 @@ async function serveDevChooser(
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>panel</title>
-    <style>${css}</style>
+    ${rootCssLink(render.rootCss)}
   </head>
   <body>
     <div id="root"></div>

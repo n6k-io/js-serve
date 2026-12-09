@@ -1,9 +1,9 @@
 import path from "node:path";
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { compile } from "@tailwindcss/node";
 import { Scanner } from "@tailwindcss/oxide";
 import { codeOf } from "../errors";
-import { RENDER_DIR, SERVE_ROOT, SRC_DIR } from "../paths";
+import { RENDER_DIR } from "../paths";
 
 // Vite reports watcher events against real paths.
 export function realPath(file: string): string {
@@ -15,68 +15,46 @@ export function realPath(file: string): string {
   }
 }
 
-type Built = { css: string; dirs: string[] };
+const PAGE_CSS = [
+  `@import "tailwindcss/theme" layer(theme);`,
+  `@import "tailwindcss/utilities" layer(utilities);`,
+  `@reference ${JSON.stringify(path.join(RENDER_DIR, "tokens.css"))};`,
+].join("\n");
 
-async function buildCss(mdxPath: string, layoutPath: string): Promise<Built> {
-  const base = readFileSync(path.join(RENDER_DIR, "globals.css"), "utf8");
-  const sourceDirs = [SRC_DIR, path.dirname(mdxPath), path.dirname(layoutPath)];
-  const directives = sourceDirs
-    .map((dir) => `@source ${JSON.stringify(dir)};\n`)
-    .join("");
-  const css = `${base}\n${directives}`;
-  const compiler = await compile(css, { base: SRC_DIR, onDependency() {} });
-  const root =
-    compiler.root === "none"
-      ? []
-      : compiler.root === null
-        ? [{ base: SERVE_ROOT, pattern: "**/*", negated: false }]
-        : [{ ...compiler.root, negated: false }];
-  const sources = [...root, ...compiler.sources];
-  return {
-    css: compiler.build(new Scanner({ sources }).scan()),
-    dirs: [...root.map((r) => r.base), ...sourceDirs].map((dir) =>
-      realPath(dir),
-    ),
-  };
+// Root CSS (Vite) covers SRC_DIR; a page adds only what its own folder uses.
+async function buildCss(dir: string): Promise<string> {
+  const compiler = await compile(PAGE_CSS, {
+    base: RENDER_DIR,
+    onDependency() {},
+  });
+  const scanner = new Scanner({
+    sources: [{ base: dir, pattern: "**/*", negated: false }],
+  });
+  return compiler.build(scanner.scan());
 }
 
-type Entry = { css?: Promise<string>; dirs?: string[] };
+const built = new Map<string, Promise<string>>();
 
-const entries = new Map<string, Entry>();
+const dirOf = (mdxPath: string) => realPath(path.dirname(mdxPath));
 
-const entryKey = (mdxPath: string, layoutPath: string) =>
-  `${mdxPath}\0${layoutPath}`;
+const under = (dir: string, file: string) => file.startsWith(dir + path.sep);
 
-const reads = (entry: Entry | undefined, file: string) =>
-  !entry?.dirs || entry.dirs.some((dir) => file.startsWith(dir + path.sep));
-
-export function pageCss(mdxPath: string, layoutPath: string): Promise<string> {
-  const key = entryKey(mdxPath, layoutPath);
-  let entry = entries.get(key);
-  if (!entry) entries.set(key, (entry = {}));
-  if (entry.css) return entry.css;
-  const target = entry;
-  const css = buildCss(mdxPath, layoutPath).then(({ css, dirs }) => {
-    target.dirs = dirs;
-    return css;
-  });
-  target.css = css;
+export function pageCss(mdxPath: string): Promise<string> {
+  const dir = dirOf(mdxPath);
+  const cached = built.get(dir);
+  if (cached) return cached;
+  const css = buildCss(dir);
+  built.set(dir, css);
   css.catch(() => {
-    if (target.css === css) target.css = undefined;
+    if (built.get(dir) === css) built.delete(dir);
   });
   return css;
 }
 
-// True when file is under a directory the page's CSS scans; true while that is not yet known.
-export function cssReads(
-  mdxPath: string,
-  layoutPath: string,
-  file: string,
-): boolean {
-  return reads(entries.get(entryKey(mdxPath, layoutPath)), file);
+export function cssReads(mdxPath: string, file: string): boolean {
+  return under(dirOf(mdxPath), file);
 }
 
 export function invalidateCss(file: string): void {
-  for (const entry of entries.values())
-    if (reads(entry, file)) entry.css = undefined;
+  for (const dir of built.keys()) if (under(dir, file)) built.delete(dir);
 }

@@ -5,6 +5,8 @@ import { CLIENT_DIST, RENDER_DIR, SERVE_ROOT } from "../paths";
 
 export const CLIENT_PREFIX = "/_n6k/client/";
 
+export const ROOT_CSS_SOURCE = path.join(RENDER_DIR, "globals.css");
+
 const MANIFEST = path.join(CLIENT_DIST, "manifest.json");
 
 const TYPES: Record<string, string> = {
@@ -49,6 +51,12 @@ export function clientEntry(entries: ClientEntries, layout: string): string {
 export function reactEntry(entries: ClientEntries): string {
   const url = entries.get(path.join(RENDER_DIR, "client", "react.ts"));
   if (!url) throw new Error("no built client react entry");
+  return url;
+}
+
+export function rootCssEntry(entries: ClientEntries): string {
+  const url = entries.get(ROOT_CSS_SOURCE);
+  if (!url) throw new Error("no built root CSS");
   return url;
 }
 

@@ -10,6 +10,7 @@ import { pageData } from "./page-data";
 import {
   CLIENT_DATA,
   PAGE_ID,
+  ROOT_CSS_ATTR,
   SSR_STYLE_ATTR,
   STATE_ID,
   SUMMARY_ID,
@@ -27,10 +28,14 @@ import { CHECK_WAIT_MS } from "./report";
 
 const ROOT_DIV = `<div id="root"></div>`;
 
+export const rootCssLink = (href: string) =>
+  `<link rel="stylesheet" ${ROOT_CSS_ATTR} href="${escapeHtml(href)}" />`;
+
 // script starts the page's client.
 export function shell(
   page: PageSource & { title: string },
   script: string,
+  rootCss: string,
 ): string {
   return `<!doctype html>
 <html lang="en">
@@ -39,6 +44,7 @@ export function shell(
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${escapeHtml(page.title)}</title>
     ${FAVICON}
+    ${rootCssLink(rootCss)}
   </head>
   <body>
     ${ROOT_DIV}
@@ -161,7 +167,7 @@ async function renderPage(
 ): Promise<Rendered> {
   const [{ Root: RootView, View, Layout }, css, parsed] = await Promise.all([
     load(page.layout),
-    pageCss(page.file, page.layout),
+    pageCss(page.file),
     pageData(page),
   ]);
   const client = newQueryClient();

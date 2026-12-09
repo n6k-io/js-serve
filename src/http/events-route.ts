@@ -39,7 +39,7 @@ export class PageEvents {
   cssChanged(file: string): void {
     for (const key of this.streams.keys()) {
       const page = this.site.page(key);
-      if (page && cssReads(page.file, page.layout, file)) this.reload(key);
+      if (page && cssReads(page.file, file)) this.reload(key);
     }
   }
 
@@ -60,7 +60,7 @@ export async function serveCss(
   const page = site.page(name);
   if (!page) return send(res, 404, `no page ${name}`);
   try {
-    send(res, 200, await pageCss(page.file, page.layout), {
+    send(res, 200, await pageCss(page.file), {
       "Content-Type": "text/css; charset=utf-8",
       "Cache-Control": "no-store",
     });

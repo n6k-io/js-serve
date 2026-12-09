@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Plugin, PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { MDX_PAGE } from "@n6k.io/build/pipeline";
 import { invalidateCss } from "./css";
 import { RENDER_DIR, SERVE_ROOT } from "../paths";
@@ -112,5 +113,5 @@ export function n6kServePlugins(
   page: (key: string) => PageSource | undefined,
   cssChanged: (file: string) => void,
 ): PluginOption[] {
-  return [resolveFallback(), pages(page, cssChanged), react()];
+  return [resolveFallback(), pages(page, cssChanged), react(), tailwindcss()];
 }

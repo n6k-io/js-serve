@@ -1,4 +1,6 @@
+/// <reference types="vite/client" />
 import { Component, type ReactNode } from "react";
+import rootCssUrl from "./globals.css?url";
 import {
   createRoot,
   hydrateRoot,
@@ -18,6 +20,8 @@ import {
   PAGE_ID,
   PAGE_PREFIX,
   RELOAD_EVENT,
+  ROOT_CSS,
+  ROOT_CSS_ATTR,
   SSR_STYLE,
   SSR_STYLE_ATTR,
   STATE_ID,
@@ -52,6 +56,29 @@ function styleElement(): HTMLStyleElement {
   document.head.append(style);
   return style;
 }
+
+// Absolute: the MCP panel runs on another origin.
+const ROOT_CSS_HREF = new URL(rootCssUrl, import.meta.url).href;
+
+function rootCssLink(): HTMLLinkElement {
+  const found = document.querySelector<HTMLLinkElement>(ROOT_CSS);
+  if (found) return found;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.setAttribute(ROOT_CSS_ATTR, "");
+  link.href = ROOT_CSS_HREF;
+  document.head.append(link);
+  return link;
+}
+
+// Vite serves the root CSS unbundled in dev; an update may have changed what it scans.
+import.meta.hot?.on("vite:afterUpdate", () => {
+  const link = document.querySelector<HTMLLinkElement>(ROOT_CSS);
+  if (!link) return;
+  const url = new URL(link.href);
+  url.searchParams.set("t", String(Date.now()));
+  link.href = url.href;
+});
 
 async function applyCss(key: string): Promise<void> {
   const css = await fetchCss(key);
@@ -166,6 +193,7 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
   let client = newQueryClient();
   const state = embedded<DehydratedState>(STATE_ID);
   if (state !== undefined) hydrate(client, state);
+  rootCssLink();
   const css = document.querySelector(SSR_STYLE) ? undefined : applyCss(key);
   let data = embedded<PageJson>(PAGE_ID) ?? (await fetchPage(key));
   await css;

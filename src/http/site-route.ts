@@ -13,11 +13,18 @@ import { loginPage, signInsNeeded, tokenPage } from "../auth/sign-in-route";
 import { shell, withServerRender } from "../render/ssr";
 import { builtModules, type SsrLoader } from "../render/ssr-modules";
 import type { ServerData } from "../data/server-data";
-import { clientEntry, reactEntry, type ClientEntries } from "./client-route";
+import {
+  clientEntry,
+  reactEntry,
+  rootCssEntry,
+  type ClientEntries,
+} from "./client-route";
 
 // How a page's HTML is made: its shell with the client script, and the modules its server render runs.
 export type PageRender = {
   load: SsrLoader;
+  // URL of the Vite-built globals.css.
+  rootCss: string;
   shell: (pathname: string, page: ServedPage) => Promise<string>;
   // Source of the module served at START_PREFIX for a page with this layout.
   start: (layout: string) => string;
@@ -29,14 +36,17 @@ const scriptJson = (value: string) =>
   JSON.stringify(value).replaceAll("<", String.raw`\u003c`);
 
 export function builtRender(entries: ClientEntries): PageRender {
+  const rootCss = rootCssEntry(entries);
   return {
     load: builtModules,
+    rootCss,
     shell: async (_pathname, page) =>
       shell(
         page,
         `<script type="module">import ${scriptJson(reactEntry(entries))};
 import { start } from ${scriptJson(clientEntry(entries, page.layout))};
 start(${scriptJson(page.key)});</script>`,
+        rootCss,
       ),
     start: (layout) =>
       `export { start } from ${scriptJson(clientEntry(entries, layout))};\n`,

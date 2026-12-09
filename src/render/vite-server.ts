@@ -4,7 +4,7 @@ import {
   isRunnableDevEnvironment,
   type ViteDevServer,
 } from "vite";
-import { clientSource } from "../http/client-route";
+import { ROOT_CSS_SOURCE, clientSource } from "../http/client-route";
 import type { PageEvents } from "../http/events-route";
 import { RENDER_DIR, SERVE_NODE_MODULES, SERVE_ROOT, SRC_DIR } from "../paths";
 import type { Server as HttpServer } from "node:http";
@@ -36,28 +36,29 @@ export function viteModules(vite: ViteDevServer): SsrLoader {
 
 // The URL Vite serves a file under SERVE_ROOT at.
 const servedAt = (file: string) =>
-  JSON.stringify(
-    "/" + path.relative(SERVE_ROOT, file).split(path.sep).join("/"),
-  );
+  "/" + path.relative(SERVE_ROOT, file).split(path.sep).join("/");
 
 const PREAMBLE = path.join(SRC_DIR, "mcp", "app", "preamble.ts");
 
 export function viteRender(vite: ViteDevServer): PageRender {
+  const rootCss = servedAt(ROOT_CSS_SOURCE);
   return {
     load: viteModules(vite),
+    rootCss,
     shell: (pathname, page) =>
       vite.transformIndexHtml(
         pathname,
         shell(
           page,
           `<script type="module" src="${entryUrl(page.key)}"></script>`,
+          rootCss,
         ),
       ),
     // The preamble stands in for what transformIndexHtml adds to a page.
     start: (layout) =>
-      `import ${servedAt(PREAMBLE)};\nexport { start } from ${servedAt(clientSource(layout))};\n`,
+      `import ${JSON.stringify(servedAt(PREAMBLE))};\nexport { start } from ${JSON.stringify(servedAt(clientSource(layout)))};\n`,
     module: (source) =>
-      `<script type="module">import ${servedAt(PREAMBLE)};\nimport ${servedAt(source)};</script>`,
+      `<script type="module">import ${JSON.stringify(servedAt(PREAMBLE))};\nimport ${JSON.stringify(servedAt(source))};</script>`,
   };
 }
 
