@@ -11,6 +11,7 @@ import type { PageServerClient } from "../../page-server/client";
 import { PagesError } from "../../page-server/pages";
 import { START_PREFIX } from "../../request";
 import { panelHtml } from "./panel-html";
+import { rootCssPath } from "../../http/client-route";
 
 const PANEL_URI = "ui://n6k-serve/page";
 // The panel loads its modules from this server; hosts block origins its CSP does not list.
@@ -77,26 +78,32 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient) {
     "n6k page",
     PANEL_URI,
     { description: "Panel that shows an n6k-serve page." },
-    async () => ({
-      contents: [
-        {
-          uri: PANEL_URI,
-          mimeType: RESOURCE_MIME_TYPE,
-          text: await panelHtml(pages.dev),
-          _meta: {
-            ui: {
-              preferredDisplayMode: "fullscreen",
-              csp: panelCsp(await pages.baseUrl()),
-            },
-            "openai/ui": {
-              permissions: { loopbackNetwork: {} },
-              availableDisplayModes: ["inline", "fullscreen"],
-              preferredDisplayMode: "fullscreen",
+    async () => {
+      const base = await pages.baseUrl();
+      return {
+        contents: [
+          {
+            uri: PANEL_URI,
+            mimeType: RESOURCE_MIME_TYPE,
+            text: await panelHtml(
+              pages.dev,
+              new URL(rootCssPath(pages.dev), base).href,
+            ),
+            _meta: {
+              ui: {
+                preferredDisplayMode: "fullscreen",
+                csp: panelCsp(base),
+              },
+              "openai/ui": {
+                permissions: { loopbackNetwork: {} },
+                availableDisplayModes: ["inline", "fullscreen"],
+                preferredDisplayMode: "fullscreen",
+              },
             },
           },
-        },
-      ],
-    }),
+        ],
+      };
+    },
   );
   return { tool, resource };
 }

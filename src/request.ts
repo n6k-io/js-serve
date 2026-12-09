@@ -25,6 +25,8 @@ export const RELOAD_EVENT = "n6k:reload";
 export const CSS_PREFIX = "/_n6k/css/";
 export const ROOT_CSS_ATTR = "data-n6k-root";
 export const ROOT_CSS = `link[${ROOT_CSS_ATTR}]`;
+// The panel HTML names the root CSS here; the loader links it, so it never blocks the loader.
+export const ROOT_CSS_META = "n6k-root-css";
 
 // A module exporting start(key) for the page's client: the MCP panel imports it. Ungated: it carries no page content.
 export const START_PREFIX = "/_n6k/start/";

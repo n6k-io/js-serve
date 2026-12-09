@@ -4,6 +4,7 @@ import { send, type Refused, type Serving, type Site } from "./server";
 import type { PageRender } from "./site-route";
 import { RENDER_DIR } from "../paths";
 import { rootCssLink } from "../render/ssr";
+import { rootCssPath } from "./client-route";
 import { START_PREFIX } from "../request";
 import { tokenPage } from "../auth/sign-in-route";
 import { escapeHtml } from "../auth/sign-in";
@@ -118,7 +119,10 @@ async function serveDevPanel(
     );
   const base = new URL("/", url).href;
   const dev = options.dev ?? false;
-  const [panel, host] = await Promise.all([panelHtml(dev), devHostScript(dev)]);
+  const [panel, host] = await Promise.all([
+    panelHtml(dev, new URL(rootCssPath(dev), base).href),
+    devHostScript(dev),
+  ]);
   const setup: DevPanelSetup = {
     html: panel.replace(
       "<head>",

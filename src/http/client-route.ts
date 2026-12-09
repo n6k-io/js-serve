@@ -60,6 +60,12 @@ export function rootCssEntry(entries: ClientEntries): string {
   return url;
 }
 
+// Path of the root CSS on this server.
+export const rootCssPath = (dev: boolean) =>
+  dev
+    ? "/" + path.relative(SERVE_ROOT, ROOT_CSS_SOURCE).split(path.sep).join("/")
+    : rootCssEntry(readClientEntries());
+
 // Cached as immutable: entry and chunk names carry a content hash; manifest.json does not.
 export function serveClient(res: ServerResponse, pathname: string): boolean {
   if (!pathname.startsWith(CLIENT_PREFIX)) return false;

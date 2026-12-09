@@ -50,6 +50,7 @@ type Seen = {
   text: string;
   host: { inits: number; resultsSent: number };
   scripts: string[];
+  alertPosition?: string;
 };
 
 const home = tempHome();
@@ -194,6 +195,9 @@ try {
     const seen: Seen = {
       text: await text(),
       host: JSON.parse(counts.result.value),
+      alertPosition: await inFrame(
+        "(e => e && getComputedStyle(e).position)(document.querySelector('[role=alert]'))",
+      ),
       scripts:
         (await inFrame(
           "performance.getEntriesByType('resource').filter(e => e.initiatorType === 'script' || e.name.endsWith('.js')).map(e => e.name)",
@@ -241,6 +245,10 @@ try {
   check(
     empty.text.includes(PANEL_ERROR_TITLE),
     "result without a page shows an error",
+  );
+  check(
+    empty.alertPosition === "fixed",
+    `the error is styled by the root CSS (position ${empty.alertPosition})`,
   );
 
   const broken = await run({

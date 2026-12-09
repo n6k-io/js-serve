@@ -1,5 +1,10 @@
 import { App } from "@modelcontextprotocol/ext-apps";
-import { TOKEN_HEADER, TOKEN_PARAM } from "../../request";
+import {
+  ROOT_CSS_ATTR,
+  ROOT_CSS_META,
+  TOKEN_HEADER,
+  TOKEN_PARAM,
+} from "../../request";
 import {
   LOGOUT_PATH,
   SIGN_IN_CSS,
@@ -21,6 +26,17 @@ const OVERLAY_ID = "n6k-sign-in";
 const WAIT_MS = 60_000;
 
 provideReact();
+
+const rootCss = document.querySelector<HTMLMetaElement>(
+  `meta[name="${CSS.escape(ROOT_CSS_META)}"]`,
+)?.content;
+if (rootCss) {
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.setAttribute(ROOT_CSS_ATTR, "");
+  link.href = rootCss;
+  document.head.append(link);
+}
 
 const app = new App(
   { name: "n6k-serve", version: "1" },
