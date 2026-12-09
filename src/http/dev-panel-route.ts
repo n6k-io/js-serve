@@ -1,14 +1,11 @@
-import path from "node:path";
 import type { ServerResponse } from "node:http";
 import { send, type Refused, type Serving, type Site } from "./server";
 import type { PageRender } from "./site-route";
-import { RENDER_DIR } from "../paths";
-import { rootCssLink } from "../render/ssr";
 import { rootCssPath } from "./client-route";
 import { START_PREFIX } from "../request";
 import { tokenPage } from "../auth/sign-in-route";
 import { escapeHtml } from "../auth/sign-in";
-import { devHostScript, inlineScript, panelHtml } from "../mcp/app/panel-html";
+import { devHostHtml, panelHtml } from "../mcp/app/panel-html";
 import { panelCsp, shown } from "../mcp/app/register";
 import {
   DEV_CHOOSER_DATA_ID,
@@ -21,8 +18,6 @@ import {
   type DevPanelSetup,
   type PanelError,
 } from "../mcp/app/dev-panel-setup";
-
-const CHOOSER = path.join(RENDER_DIR, "client", "dev-chooser.tsx");
 
 const HTML = { "Content-Type": "text/html; charset=utf-8" };
 
@@ -49,15 +44,16 @@ const jsonScript = (id: string, value: unknown) =>
   `<script type="application/json" id="${id}">${JSON.stringify(value).replaceAll("<", String.raw`\u003c`)}</script>`;
 
 // The root token as ?token= becomes a session cookie; page tokens are refused.
-function gated(
+async function gated(
   options: Serving,
+  render: PageRender,
   res: ServerResponse,
   url: URL,
   port: number,
   refused: Refused,
-): boolean {
+): Promise<boolean> {
   if (refused()) {
-    send(res, 403, tokenPage(url), HTML);
+    send(res, 403, await tokenPage(render, url), HTML);
     return true;
   }
   return options.auth.exchange(res, url, port);
@@ -102,12 +98,13 @@ function simulate(
 async function serveDevPanel(
   site: Site,
   options: Serving,
+  render: PageRender,
   res: ServerResponse,
   url: URL,
   port: number,
   refused: Refused,
 ): Promise<void> {
-  if (gated(options, res, url, port, refused)) return;
+  if (await gated(options, render, res, url, port, refused)) return;
   const key = url.searchParams.get("page") ?? "";
   if (!site.page(key)) return send(res, 404, `no page ${JSON.stringify(key)}`);
   const error = url.searchParams.get("error") ?? undefined;
@@ -119,10 +116,7 @@ async function serveDevPanel(
     );
   const base = new URL("/", url).href;
   const dev = options.dev ?? false;
-  const [panel, host] = await Promise.all([
-    panelHtml(dev, new URL(rootCssPath(dev), base).href),
-    devHostScript(dev),
-  ]);
+  const panel = await panelHtml(dev, new URL(rootCssPath(dev), base).href);
   const setup: DevPanelSetup = {
     html: panel.replace(
       "<head>",
@@ -137,17 +131,11 @@ async function serveDevPanel(
   send(
     res,
     200,
-    `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <title>panel: ${escapeHtml(key)}</title>
-  </head>
-  <body>
-    ${jsonScript(DEV_PANEL_SETUP_ID, setup)}
-    <script type="module">${inlineScript(host)}</script>
-  </body>
-</html>`,
+    await devHostHtml(
+      dev,
+      `panel: ${key}`,
+      jsonScript(DEV_PANEL_SETUP_ID, setup),
+    ),
     { ...HTML, "Cache-Control": "no-store" },
   );
 }
@@ -162,7 +150,7 @@ async function serveDevChooser(
   port: number,
   refused: Refused,
 ): Promise<void> {
-  if (gated(options, res, url, port, refused)) return;
+  if (await gated(options, render, res, url, port, refused)) return;
   const pages: ChooserPage[] = site.list().map((key) => ({
     key,
     title: site.page(key)?.title ?? key,
@@ -170,20 +158,9 @@ async function serveDevChooser(
   send(
     res,
     200,
-    `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>panel</title>
-    ${rootCssLink(render.rootCss)}
-  </head>
-  <body>
-    <div id="root"></div>
-    ${jsonScript(DEV_CHOOSER_DATA_ID, pages)}
-    ${render.module(CHOOSER)}
-  </body>
-</html>`,
+    await render.html("chooser", {
+      body: jsonScript(DEV_CHOOSER_DATA_ID, pages),
+    }),
     { ...HTML, "Cache-Control": "no-store" },
   );
 }
@@ -199,7 +176,7 @@ export async function serveDev(
   refused: Refused,
 ): Promise<boolean> {
   if (url.pathname === DEV_PANEL_PATH)
-    await serveDevPanel(site, options, res, url, port, refused);
+    await serveDevPanel(site, options, render, res, url, port, refused);
   else if (url.pathname === DEV_CHOOSER_PATH)
     await serveDevChooser(site, options, render, res, url, port, refused);
   else return false;

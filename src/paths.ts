@@ -1,6 +1,6 @@
 import os from "node:os";
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export const SERVE_ROOT = path.dirname(
@@ -59,6 +59,12 @@ export const mcpStateDir = (env: Env = process.env) =>
   path.join(stateDir(env), "mcp");
 export const mcpPagesDir = (env: Env = process.env) =>
   path.join(dataDir(env), "mcp", "pages");
+
+export function privateDir(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  return dir;
+}
 
 // DuckDB's default secret_directory, where `n6kd auth login` stores its logins; not XDG, so both share it.
 export const secretDir = (env: Env = process.env) =>

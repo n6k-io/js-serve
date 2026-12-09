@@ -3,14 +3,11 @@ import { dehydrate, type Query, type QueryClient } from "@tanstack/react-query";
 import type { Connect } from "@n6k.io/ui/duckdb";
 import { SUSPENSE_READ_KIND } from "@n6k.io/ui/lib/duckdb/query-keys";
 import { pageCss } from "./css";
-import { FAVICON } from "../http/files-route";
-import { escapeHtml } from "../auth/sign-in";
 import { newQueryClient } from "../data/query-client";
 import { pageData } from "./page-data";
 import {
   CLIENT_DATA,
   PAGE_ID,
-  ROOT_CSS_ATTR,
   SSR_STYLE_ATTR,
   STATE_ID,
   SUMMARY_ID,
@@ -27,31 +24,6 @@ import { messageOf } from "../errors";
 import { CHECK_WAIT_MS } from "./report";
 
 const ROOT_DIV = `<div id="root"></div>`;
-
-export const rootCssLink = (href: string) =>
-  `<link rel="stylesheet" ${ROOT_CSS_ATTR} href="${escapeHtml(href)}" />`;
-
-// script starts the page's client.
-export function shell(
-  page: PageSource & { title: string },
-  script: string,
-  rootCss: string,
-): string {
-  return `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escapeHtml(page.title)}</title>
-    ${FAVICON}
-    ${rootCssLink(rootCss)}
-  </head>
-  <body>
-    ${ROOT_DIV}
-    ${script}
-  </body>
-</html>`;
-}
 
 type Rendered = {
   markup: string;
@@ -74,7 +46,7 @@ export type RenderError = {
   componentStack?: string;
 };
 
-export type QueryError = { sql: string; message: string };
+type QueryError = { sql: string; message: string };
 
 export type RenderCheck = {
   // Why the page's data sources are missing, one line each.

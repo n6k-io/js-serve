@@ -13,6 +13,7 @@ import {
 } from "../src/paths";
 import { N6K_RESOLVE } from "../src/render/vite-plugin";
 import { sharedReact } from "../src/render/shared-react-plugin";
+import { CLIENT_PREFIX } from "../src/http/client-route";
 
 // Input names are source paths without extension: builtModules finds them that way.
 const SSR_ENTRIES = [
@@ -28,12 +29,16 @@ const CLIENT_ENTRIES = [
   "client/react.ts",
   "client/dev-chooser.tsx",
   "globals.css",
+  "html/default.html",
+  "html/bare.html",
+  "html/doc.html",
+  "html/chooser.html",
 ];
 
 const inputs = (files: string[]) =>
   Object.fromEntries(
     files.map((file) => [
-      file.replace(/\.(tsx?|css)$/, ""),
+      file.replace(/\.(tsx?|css|html)$/, ""),
       path.join(RENDER_DIR, file),
     ]),
   );
@@ -67,6 +72,11 @@ await build({
   ...shared,
   plugins: [sharedReact(), react(), tailwindcss()],
   base: "./",
+  // HTML is served from page paths, not from its own place under CLIENT_PREFIX.
+  experimental: {
+    renderBuiltUrl: (file, { hostType }) =>
+      hostType === "html" ? CLIENT_PREFIX + file : { relative: true },
+  },
   build: {
     outDir: CLIENT_DIST,
     emptyOutDir: true,

@@ -1,20 +1,14 @@
 import { App } from "@modelcontextprotocol/ext-apps";
-import {
-  ROOT_CSS_ATTR,
-  ROOT_CSS_META,
-  TOKEN_HEADER,
-  TOKEN_PARAM,
-} from "../../request";
+import { ROOT_CSS_META, TOKEN_HEADER, TOKEN_PARAM } from "../../request";
 import {
   LOGOUT_PATH,
-  SIGN_IN_CSS,
   SIGN_IN_PREFIX,
   loginPath,
-  signInMarkup,
   type SignIn,
 } from "../../auth/sign-in";
+import { SignInView } from "../../auth/sign-in-view";
 import { createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { PANEL_FLAG, PANEL_SIGN_OUT } from "./panel-flag";
 import { messageOf } from "../../errors";
 import { provideReact } from "../../render/react-global";
@@ -33,7 +27,6 @@ const rootCss = document.querySelector<HTMLMetaElement>(
 if (rootCss) {
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.setAttribute(ROOT_CSS_ATTR, "");
   link.href = rootCss;
   document.head.append(link);
 }
@@ -81,29 +74,28 @@ function showSignIn({ base, page, token }: Shown, signIns: SignIn[]): void {
     url.searchParams.set(TOKEN_PARAM, token);
     return url.href;
   };
-  let overlay = document.querySelector<HTMLElement>(`#${OVERLAY_ID}`);
+  const open = async (url: string) => {
+    const { isError } = await app.openLink({ url });
+    return isError
+      ? `This app cannot open the sign-in link. Ask Claude to sign you in to "${page}".`
+      : undefined;
+  };
   if (!overlay) {
-    overlay = document.createElement("div");
-    overlay.id = OVERLAY_ID;
-    overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647";
-    document.body.append(overlay);
+    const element = document.createElement("div");
+    element.id = OVERLAY_ID;
+    element.className = "fixed inset-0 z-[2147483647]";
+    document.body.append(element);
+    overlay = { element, root: createRoot(element) };
   }
-  overlay.innerHTML = `<style>${SIGN_IN_CSS}</style>${signInMarkup(signIns, href)}`;
-  for (const link of overlay.querySelectorAll<HTMLAnchorElement>(
-    "a[data-alias]",
-  ))
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      void app.openLink({ url: link.href }).then(({ isError }) => {
-        const note = overlay?.querySelector("p");
-        if (isError && note)
-          note.textContent = `This app cannot open the sign-in link. Ask Claude to sign you in to "${page}".`;
-      });
-    });
+  overlay.root.render(createElement(SignInView, { signIns, href, open }));
 }
 
+let overlay: { element: HTMLElement; root: Root } | undefined;
+
 function hideSignIn(): void {
-  document.querySelector(`#${OVERLAY_ID}`)?.remove();
+  overlay?.root.unmount();
+  overlay?.element.remove();
+  overlay = undefined;
 }
 
 // Resolves true once every source the page reads is signed in to; false when

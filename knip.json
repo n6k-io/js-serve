@@ -7,6 +7,8 @@
     "src/render/layouts/*.tsx",
     "src/mcp/app/loader.ts",
     "src/mcp/app/preamble.ts",
+    "src/mcp/app/dev-host.ts",
+    "src/render/client/dev-chooser.tsx",
     "scripts/**/*.ts",
     "evals/**/*.ts"
   ],

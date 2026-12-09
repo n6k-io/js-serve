@@ -46,3 +46,6 @@ they belong to.
 
 **DuckDB extensions.** The agent can load DuckDB extensions, which run as
 programs.
+
+**Localhost cookies.** Browsers send the session cookie to every port on
+localhost, so any local server the user's browser visits receives it.

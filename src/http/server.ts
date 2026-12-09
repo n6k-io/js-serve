@@ -47,7 +47,7 @@ export type Refused = (page?: string | typeof ANY_PAGE) => boolean;
 type Resolved =
   | { kind: "page"; page: ServedPage; rest: string }
   | { kind: "redirect"; to: string }
-  | { kind: "html"; body: string };
+  | { kind: "listing"; pages: string[] };
 
 export type Site = {
   resolve: (pathname: string) => Resolved | undefined;
@@ -67,8 +67,8 @@ export type ServeOptions = {
   dev?: boolean;
   // Resolves to the issuer's authorize URL.
   login?: (alias: string, page: string, returnTo?: string) => Promise<string>;
-  // Resolves a server's host[:port] to the issuer's authorize URL.
-  loginHost?: (host: string) => Promise<string>;
+  // Resolves a sign-in link's id to the issuer's authorize URL.
+  loginHost?: (id: string) => Promise<string>;
   // Resolves to who signed in.
   callback?: (
     params: URLSearchParams,
@@ -193,7 +193,8 @@ export function routeHandler(
     if (pathname.startsWith(LOGIN_PREFIX))
       return serveLogin(options, res, url, check);
     if (pathname.startsWith(AUTH_PREFIX)) return serveAuth(options, res, url);
-    if (pathname === CALLBACK_PATH) return serveCallback(options, res, url);
+    if (pathname === CALLBACK_PATH)
+      return serveCallback(options, render, res, url);
     if (pathname === LOGOUT_PATH)
       return serveLogout(options, req, res, () => check(ANY_PAGE));
     const route = keyed.find(([prefix]) => pathname.startsWith(prefix));

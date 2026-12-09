@@ -28,7 +28,7 @@ export function openLog(file: string, name: string): Logger {
   rotate(file);
   return pino(
     { name, base: { pid: process.pid } },
-    pino.destination({ dest: file, append: true, sync: true }),
+    pino.destination({ dest: file, append: true, sync: true, mode: 0o600 }),
   );
 }
 

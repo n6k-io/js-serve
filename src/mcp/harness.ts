@@ -3,7 +3,7 @@ import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tokenFile } from "../auth/auth";
 import { TOKEN_HEADER, TOKEN_PARAM } from "../request";
-import { mcpConfigFile, mcpPagesDir, mcpStateDir } from "../paths";
+import { mcpStateDir } from "../paths";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
 
@@ -38,22 +38,10 @@ export function homeEnv(home: string): Record<string, string> {
   return { ...env, HOME: home };
 }
 
-// `n6k-serve mcp server`'s output, run with home as HOME.
-export async function serverStatus(home: string): Promise<string> {
-  const proc = Bun.spawn(["bun", CLI, "mcp", "server"], {
-    env: homeEnv(home),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  return new Response(proc.stdout).text();
-}
-
 export const lockFile = (home: string) =>
   path.join(mcpStateDir({ HOME: home }), "server.lock");
 export const logFile = (home: string) =>
   path.join(mcpStateDir({ HOME: home }), "server.log");
-export const pagesDir = (home: string) => mcpPagesDir({ HOME: home });
-export const configFile = (home: string) => mcpConfigFile({ HOME: home });
 
 export function pageServerPid(home: string): number | undefined {
   try {

@@ -25,6 +25,7 @@ import {
 import type { ServerData } from "../data/server-data";
 import { fakeRes } from "../test-kit";
 import { clientEntry, readClientEntries } from "./client-route";
+import { builtRender } from "./site-route";
 import { DEFAULT_LAYOUT } from "../paths";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
@@ -83,7 +84,12 @@ test("login passes returnTo, callback redirects back to it", async () => {
 
   const callback = async (code: string) => {
     const res = fakeRes();
-    await serveCallback(opts, res, new URL(`_n6k/callback?code=${code}`, BASE));
+    await serveCallback(
+      opts,
+      builtRender(readClientEntries()),
+      res,
+      new URL(`_n6k/callback?code=${code}`, BASE),
+    );
     return res;
   };
   const back = await callback("back");

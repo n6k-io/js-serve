@@ -13,9 +13,22 @@ function gutter(text: string): CSSProperties {
 
 let highlighter: ReturnType<typeof loadHighlighter> | undefined;
 
+// Only these grammars ship: code blocks in other languages show unhighlighted.
 async function loadHighlighter() {
-  const { createHighlighter } = await import("shiki");
-  return createHighlighter({ langs: ["mdx", "tsx"], themes: ["github-light"] });
+  const [{ createHighlighterCore }, { createJavaScriptRegexEngine }] =
+    await Promise.all([
+      import("shiki/core"),
+      import("shiki/engine/javascript"),
+    ]);
+  return createHighlighterCore({
+    langs: [
+      import("shiki/langs/mdx.mjs"),
+      import("shiki/langs/tsx.mjs"),
+      import("shiki/langs/python.mjs"),
+    ],
+    themes: [import("shiki/themes/github-light.mjs")],
+    engine: createJavaScriptRegexEngine(),
+  });
 }
 
 async function highlight(text: string): Promise<string> {

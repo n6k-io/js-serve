@@ -1,6 +1,6 @@
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { openSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Auth } from "../auth/auth";
@@ -15,7 +15,7 @@ import {
   type LockInfo,
 } from "./lock";
 import { PagesError } from "./pages";
-import { STATE_DIR } from "../paths";
+import { STATE_DIR, mcpPagesDir, privateDir } from "../paths";
 import type { ServeOptions } from "../http/server";
 
 type Optional = "started" | "config" | "pagesDir" | "protocol";
@@ -94,7 +94,7 @@ async function exited(pid: number, ms: number): Promise<boolean> {
 }
 
 function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
-  const log = openSync(SERVER_LOG, "a");
+  const log = openSync(SERVER_LOG, "a", 0o600);
   const child = spawn(
     process.execPath,
     [
@@ -134,7 +134,8 @@ function exitError(code: number, port: number): PagesError {
 export async function findOrStartServer(
   options: ServeOptions,
 ): Promise<Running> {
-  mkdirSync(STATE_DIR, { recursive: true });
+  privateDir(STATE_DIR);
+  privateDir(path.dirname(mcpPagesDir()));
   const deadline = Date.now() + START_TIMEOUT_MS;
   let started: ReturnType<typeof spawn> | undefined;
   while (Date.now() < deadline) {

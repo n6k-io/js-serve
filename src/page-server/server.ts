@@ -16,7 +16,8 @@ import { SavedLogins } from "../auth/saved-logins";
 import { CONTROL_PREFIX, CONTROL_PROTOCOL, PING_MS, readLock } from "./lock";
 import { readBody } from "../data/query-route";
 import { MAX_CHECK_MS } from "../render/report";
-import { AUTH_PREFIX, CALLBACK_PATH } from "../auth/sign-in";
+import { CALLBACK_PATH } from "../auth/sign-in";
+import { SignInLinks } from "../auth/sign-in-links";
 import {
   invalidatePageCss,
   send,
@@ -57,8 +58,7 @@ export async function runPageServer(
   const saved = new SavedLogins();
   const logins = new OidcLogins(saved);
   const tokens = new LoginTokens(saved, log);
-  // Only hosts a sign-in link was handed out for: the route takes no token.
-  const signInUrls = new Map<string, string>();
+  const signInLinks = new SignInLinks();
   const hooks = {
     token: (url: string) => tokens.token(url),
     forget: (url: string) => tokens.forget(url),
@@ -70,9 +70,7 @@ export async function runPageServer(
     stamp: () => saved.stamp(),
     signInLink: async (url: string) => {
       if (!(await logins.status(url))) return;
-      const host = scopeOf(url);
-      signInUrls.set(host, url);
-      return new URL(AUTH_PREFIX + host, server.url).href;
+      return signInLinks.link(url, server.url);
     },
   };
   // Without a config, pages have no data sources and the data tools are not served.
@@ -261,11 +259,7 @@ export async function runPageServer(
       if (!url) throw new Error(`no source ${alias} on page ${key}`);
       return logins.start(url, redirectUri(), returnTo);
     },
-    loginHost: async (host) => {
-      const url = signInUrls.get(host);
-      if (!url) throw new Error(`no sign-in was asked for ${host}`);
-      return logins.start(url, redirectUri());
-    },
+    loginHost: async (id) => logins.start(signInLinks.url(id), redirectUri()),
     logout: () => logins.logout(),
     callback: (params) => logins.callback(params),
   });

@@ -6,7 +6,7 @@ import * as jsxRuntime from "react/jsx-runtime";
 export const REACT_GLOBAL = "__n6kReact";
 
 // The specifiers the built page client takes from REACT_GLOBAL (see sharedReact).
-export const SHARED_REACT = {
+const SHARED_REACT = {
   react,
   "react-dom": reactDom,
   "react-dom/client": reactDomClient,

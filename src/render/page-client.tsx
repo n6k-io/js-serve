@@ -20,8 +20,6 @@ import {
   PAGE_ID,
   PAGE_PREFIX,
   RELOAD_EVENT,
-  ROOT_CSS,
-  ROOT_CSS_ATTR,
   SSR_STYLE,
   SSR_STYLE_ATTR,
   STATE_ID,
@@ -58,22 +56,32 @@ function styleElement(): HTMLStyleElement {
 }
 
 // Absolute: the MCP panel runs on another origin.
-const ROOT_CSS_HREF = new URL(rootCssUrl, import.meta.url).href;
+const ROOT_CSS_HREF = new URL(rootCssUrl, import.meta.url);
 
-function rootCssLink(): HTMLLinkElement {
-  const found = document.querySelector<HTMLLinkElement>(ROOT_CSS);
-  if (found) return found;
+// The page's HTML or the panel's loader may have linked it already.
+function findRootCss(): HTMLLinkElement | undefined {
+  return [
+    ...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
+  ].find((link) => {
+    const url = new URL(link.href);
+    return (
+      url.origin === ROOT_CSS_HREF.origin &&
+      url.pathname === ROOT_CSS_HREF.pathname
+    );
+  });
+}
+
+function linkRootCss(): void {
+  if (findRootCss()) return;
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.setAttribute(ROOT_CSS_ATTR, "");
-  link.href = ROOT_CSS_HREF;
+  link.href = ROOT_CSS_HREF.href;
   document.head.append(link);
-  return link;
 }
 
 // Vite serves the root CSS unbundled in dev; an update may have changed what it scans.
 import.meta.hot?.on("vite:afterUpdate", () => {
-  const link = document.querySelector<HTMLLinkElement>(ROOT_CSS);
+  const link = findRootCss();
   if (!link) return;
   const url = new URL(link.href);
   url.searchParams.set("t", String(Date.now()));
@@ -193,7 +201,7 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
   let client = newQueryClient();
   const state = embedded<DehydratedState>(STATE_ID);
   if (state !== undefined) hydrate(client, state);
-  rootCssLink();
+  linkRootCss();
   const css = document.querySelector(SSR_STYLE) ? undefined : applyCss(key);
   let data = embedded<PageJson>(PAGE_ID) ?? (await fetchPage(key));
   await css;
