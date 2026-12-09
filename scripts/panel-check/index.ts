@@ -10,6 +10,12 @@ import {
   stopPageServer,
   tempHome,
 } from "../../src/mcp/harness";
+import {
+  LOADING_TEXT,
+  PANEL_ERROR_TITLE,
+} from "../../src/render/panel-message";
+import { cdp, errorsSince } from "./cdp";
+import { bundle, page } from "./html";
 
 const CHROME =
   process.env.CHROME ??
@@ -18,65 +24,30 @@ const DEV = process.argv.includes("--dev");
 const MARKER = "panel-check-zq7";
 const SCAN_WAIT_MS = 10_000;
 const RENDER_TIMEOUT_MS = 60_000;
+const SETTLE_MS = 5000;
+// In React's production builds (its error URLs); none of the page server's scripts the panel loads may carry it.
+const REACT_MARK = "https://react.dev/errors/";
 const MCP_APPS = {
   extensions: {
     "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
   },
 };
 
-async function bundle(file: string): Promise<string> {
-  const out = await Bun.build({
-    entrypoints: [path.join(import.meta.dir, file)],
-    target: "browser",
-    format: "esm",
-  });
-  if (!out.success) throw new AggregateError(out.logs, `bundle ${file}`);
-  return out.outputs[0]!.text();
-}
-
-const page = (script: string, setup = "") =>
-  `<!doctype html><html><head><meta charset="utf-8"></head><body>
-<script>${setup}</script><script type="module">${script.replaceAll("</script", String.raw`<\/script`)}</script>
-</body></html>`;
-
-type Cdp = {
-  send: (method: string, params?: object, sessionId?: string) => Promise<any>;
-  events: { method: string; params: any; sessionId?: string }[];
+type Scenario = {
+  name: string;
+  // undefined: the host never sends a tool result.
+  result: unknown;
+  // Responses replaced in the panel frame: URL substring → body.
+  replace?: Record<string, string>;
+  until: (text: string) => boolean;
 };
 
-async function cdp(port: number): Promise<Cdp> {
-  let version: { webSocketDebuggerUrl: string } | undefined;
-  for (let i = 0; i < 100 && !version; i++) {
-    version = await fetch(`http://127.0.0.1:${port}/json/version`).then(
-      (r) => r.json(),
-      () => {},
-    );
-    if (!version) await Bun.sleep(100);
-  }
-  if (!version) throw new Error("chrome debugging port did not open");
-  const ws = new WebSocket(version.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
-  let id = 0;
-  const pending = new Map<number, (v: any) => void>();
-  const events: Cdp["events"] = [];
-  ws.addEventListener("message", (e) => {
-    const msg = JSON.parse(String(e.data));
-    if (msg.id === undefined) {
-      events.push(msg);
-    } else {
-      pending.get(msg.id)?.(msg.result ?? msg);
-    }
-  });
-  return {
-    events,
-    send: (method, params = {}, sessionId) =>
-      new Promise((resolve) => {
-        const n = ++id;
-        pending.set(n, resolve);
-        ws.send(JSON.stringify({ id: n, method, params, sessionId }));
-      }),
-  };
-}
+type Seen = {
+  text: string;
+  host: { inits: number; resultSent: number; errors: string[] };
+  scripts: string[];
+  consoleErrors: string[];
+};
 
 const home = tempHome();
 const cacheDir = mkdtempSync(path.join(os.tmpdir(), "n6k-vite-cache-"));
@@ -93,7 +64,7 @@ const check = (ok: boolean, what: string) => {
 
 try {
   await mcp.init(MCP_APPS);
-  // What --dev checks only shows when Vite's startup dependency scan finishes before the panel loads.
+  // The bug needs Vite's startup dependency scan to finish before the panel loads.
   if (DEV) await Bun.sleep(SCAN_WAIT_MS);
   const set = await mcp.request("tools/call", {
     name: "set_page",
@@ -107,8 +78,12 @@ try {
   const resource = read.result?.contents?.[0];
   if (!set.result || !resource)
     throw new Error("set_page or resources/read failed");
+  const html: string = resource.text;
   const csp = (resource._meta as { ui?: { csp?: unknown } } | undefined)?.ui
     ?.csp;
+  const result = set.result as {
+    structuredContent: { client: string; url: string };
+  };
 
   const [hostJs, sandboxJs] = await Promise.all([
     bundle("host.ts"),
@@ -121,12 +96,7 @@ try {
         headers: { "content-type": "text/html" },
       }),
   });
-  const setup = {
-    sandboxUrl: `http://localhost:${sandbox.port}/`,
-    html: resource.text,
-    csp,
-    result: set.result,
-  };
+  let setup: object = {};
   const host = Bun.serve({
     port: 0,
     fetch: () =>
@@ -153,100 +123,188 @@ try {
     { stdout: "ignore", stderr: "ignore" },
   );
   const c = await cdp(debugPort);
-  const hostUrl = `http://127.0.0.1:${host.port}/`;
-  const { targetId } = await c.send("Target.createTarget", {
-    url: "about:blank",
-  });
-  const { sessionId } = await c.send("Target.attachToTarget", {
-    targetId,
-    flatten: true,
-  });
-  await c.send("Runtime.enable", {}, sessionId);
-  // The sandbox origin runs in its own process: an "iframe" target, paused on attach
-  // so its console is captured from the start.
-  await c.send(
-    "Target.setAutoAttach",
-    { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
-    sessionId,
-  );
-  await c.send("Page.navigate", { url: hostUrl }, sessionId);
 
-  const sandboxSession = (): string | undefined =>
-    c.events.findLast(
-      (e) =>
-        e.method === "Target.attachedToTarget" &&
-        e.params.targetInfo.type === "iframe",
-    )?.params.sessionId;
-  for (let i = 0; i < 100 && !sandboxSession(); i++) await Bun.sleep(100);
-  const sandboxId = sandboxSession();
-  if (sandboxId) {
+  async function run(s: Scenario): Promise<Seen> {
+    setup = {
+      sandboxUrl: `http://localhost:${sandbox.port}/`,
+      html,
+      csp,
+      result: s.result,
+    };
+    const { targetId } = await c.send("Target.createTarget", {
+      url: "about:blank",
+    });
+    const { sessionId } = await c.send("Target.attachToTarget", {
+      targetId,
+      flatten: true,
+    });
+    const from = c.events.length;
+    await c.send("Runtime.enable", {}, sessionId);
+    // The sandbox origin runs in its own process: an "iframe" target, paused on attach
+    // so its console is captured from the start.
+    await c.send(
+      "Target.setAutoAttach",
+      { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
+      sessionId,
+    );
+    await c.send(
+      "Page.navigate",
+      { url: `http://127.0.0.1:${host.port}/` },
+      sessionId,
+    );
+
+    const sandboxSession = (): string | undefined =>
+      c.events
+        .slice(from)
+        .findLast(
+          (e) =>
+            e.method === "Target.attachedToTarget" &&
+            e.sessionId === sessionId &&
+            e.params.targetInfo.type === "iframe",
+        )?.params.sessionId;
+    for (let i = 0; i < 100 && !sandboxSession(); i++) await Bun.sleep(100);
+    const sandboxId = sandboxSession();
+    if (!sandboxId) throw new Error(`${s.name}: no sandbox frame`);
     await c.send("Runtime.enable", {}, sandboxId);
     await c.send("Log.enable", {}, sandboxId);
+    const replace = Object.entries(s.replace ?? {});
+    if (replace.length > 0) {
+      c.on("Fetch.requestPaused", (params, at) => {
+        if (at !== sandboxId) return;
+        const hit = replace.find(([part]) => params.request.url.includes(part));
+        void c.send(
+          hit ? "Fetch.fulfillRequest" : "Fetch.continueRequest",
+          hit
+            ? {
+                requestId: params.requestId,
+                responseCode: 200,
+                responseHeaders: [
+                  { name: "content-type", value: "application/json" },
+                  { name: "access-control-allow-origin", value: "*" },
+                  { name: "access-control-allow-headers", value: "*" },
+                ],
+                body: Buffer.from(hit[1]).toString("base64"),
+              }
+            : { requestId: params.requestId },
+          sandboxId,
+        );
+      });
+      await c.send(
+        "Fetch.enable",
+        { patterns: replace.map(([part]) => ({ urlPattern: `*${part}*` })) },
+        sandboxId,
+      );
+    }
     await c.send("Runtime.runIfWaitingForDebugger", {}, sandboxId);
-  }
 
-  const innerText = async (): Promise<string | undefined> => {
-    const session = sandboxSession();
-    if (!session) return undefined;
-    const { frameTree } = await c.send("Page.getFrameTree", {}, session);
-    const inner = frameTree?.childFrames?.[0]?.frame;
-    if (!inner) return undefined;
-    const { executionContextId } = await c.send(
-      "Page.createIsolatedWorld",
-      { frameId: inner.id },
-      session,
-    );
-    const r = await c.send(
+    const inFrame = async (expression: string): Promise<any> => {
+      const { frameTree } = await c.send("Page.getFrameTree", {}, sandboxId);
+      const inner = frameTree?.childFrames?.[0]?.frame;
+      if (!inner) return undefined;
+      const { executionContextId } = await c.send(
+        "Page.createIsolatedWorld",
+        { frameId: inner.id },
+        sandboxId,
+      );
+      const r = await c.send(
+        "Runtime.evaluate",
+        { expression, contextId: executionContextId, returnByValue: true },
+        sandboxId,
+      );
+      return r?.result?.value;
+    };
+    const text = async (): Promise<string> =>
+      (await inFrame("document.body?.innerText ?? ''")) ?? "";
+
+    for (const end = Date.now() + RENDER_TIMEOUT_MS; Date.now() < end;) {
+      if (s.until(await text())) break;
+      await Bun.sleep(500);
+    }
+    await Bun.sleep(SETTLE_MS);
+    const hostState = await c.send(
       "Runtime.evaluate",
-      {
-        expression: "document.body?.innerText ?? ''",
-        contextId: executionContextId,
-      },
-      session,
+      { expression: "JSON.stringify(window.__host)", returnByValue: true },
+      sessionId,
     );
-    return r?.result?.value;
-  };
-
-  let text: string | undefined;
-  for (const end = Date.now() + RENDER_TIMEOUT_MS; Date.now() < end;) {
-    text = await innerText();
-    if (text?.includes(MARKER)) break;
-    await Bun.sleep(500);
+    const seen: Seen = {
+      text: await text(),
+      host: JSON.parse(hostState.result.value),
+      scripts:
+        (await inFrame(
+          "performance.getEntriesByType('resource').filter(e => e.initiatorType === 'script' || e.name.endsWith('.js')).map(e => e.name)",
+        )) ?? [],
+      consoleErrors: errorsSince(c, from, sandboxId),
+    };
+    await c.send("Target.closeTarget", { targetId });
+    console.log(`-- ${s.name}: ${JSON.stringify(seen.text.slice(0, 120))}`);
+    if (seen.consoleErrors.length > 0)
+      console.log("console errors:\n" + seen.consoleErrors.join("\n"));
+    return seen;
   }
-  await Bun.sleep(5000);
-  text = await innerText();
-  const hostState = await c.send(
-    "Runtime.evaluate",
-    { expression: "JSON.stringify(window.__host)", returnByValue: true },
-    sessionId,
-  );
-  const state = JSON.parse(hostState.result.value) as {
-    inits: number;
-    resultSent: number;
-    errors: string[];
-  };
-  const consoleErrors = c.events
-    .filter(
-      (e) =>
-        e.method === "Runtime.exceptionThrown" ||
-        (e.method === "Runtime.consoleAPICalled" &&
-          e.params.type === "error") ||
-        (e.method === "Log.entryAdded" && e.params.entry.level === "error"),
-    )
-    .map((e) =>
-      JSON.stringify(
-        e.params.exceptionDetails ?? e.params.entry ?? e.params.args,
-      ).slice(0, 400),
-    );
 
+  const shown = await run({
+    name: "page",
+    result,
+    until: (t) => t.includes(MARKER),
+  });
+  check(shown.text.includes(MARKER), "page renders in the panel frame");
+  check(!shown.text.includes(LOADING_TEXT), "placeholder is gone");
   check(
-    text?.includes(MARKER) ?? false,
-    `page renders in the panel frame (${JSON.stringify(text?.slice(0, 80))})`,
+    shown.host.inits === 1,
+    `view initialized once (got ${shown.host.inits})`,
   );
-  check(state.inits === 1, `view initialized once (got ${state.inits})`);
-  check(state.resultSent === 1, "host delivered the tool result");
-  if (consoleErrors.length > 0)
-    console.log("console errors:\n" + consoleErrors.join("\n"));
+  check(shown.host.resultSent === 1, "host delivered the tool result");
+  const serverScripts = shown.scripts.filter((u) =>
+    u.startsWith(new URL("/", result.structuredContent.url).href),
+  );
+  const withReact: string[] = [];
+  for (const u of serverScripts) {
+    const res = await fetch(u);
+    const source = await res.text();
+    if (source.includes(REACT_MARK)) withReact.push(u);
+  }
+  check(
+    serverScripts.length > 0 && withReact.length === 0,
+    `only the loader's React runs (React in ${JSON.stringify(withReact)})`,
+  );
+
+  const waiting = await run({
+    name: "no tool result",
+    result: undefined,
+    until: (t) => t.includes(LOADING_TEXT),
+  });
+  check(waiting.text.includes(LOADING_TEXT), "placeholder shows while waiting");
+
+  const broken = await run({
+    name: "client that does not load",
+    result: {
+      ...result,
+      structuredContent: {
+        ...result.structuredContent,
+        client: new URL("/_n6k/start/nope.js", result.structuredContent.url)
+          .href,
+      },
+    },
+    until: (t) => t.includes(PANEL_ERROR_TITLE),
+  });
+  check(
+    broken.text.includes(PANEL_ERROR_TITLE),
+    "client load failure shows an error",
+  );
+
+  const crashed = await run({
+    name: "page that fails to render",
+    result,
+    replace: {
+      "/_n6k/page/": JSON.stringify({ key: "x", aliases: [], layoutProps: {} }),
+    },
+    until: (t) => t.includes(PANEL_ERROR_TITLE),
+  });
+  check(
+    crashed.text.includes(PANEL_ERROR_TITLE),
+    "render failure shows an error",
+  );
+
   host.stop();
   sandbox.stop();
 } catch (err) {

@@ -3,6 +3,7 @@ import { build, type InlineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import {
   CLIENT_DIST,
+  PANEL_DEV_HOST,
   PANEL_LOADER,
   SERVE_ROOT,
   RENDER_DIR,
@@ -10,6 +11,7 @@ import {
   SSR_DIST,
 } from "../src/paths";
 import { N6K_RESOLVE } from "../src/render/vite-plugin";
+import { sharedReact } from "../src/render/shared-react-plugin";
 
 // Input names are source paths without extension: builtModules finds them that way.
 const SSR_ENTRIES = [
@@ -19,7 +21,11 @@ const SSR_ENTRIES = [
   "layouts/bare.tsx",
 ];
 
-const CLIENT_ENTRIES = ["client/default.ts", "client/bare.ts"];
+const CLIENT_ENTRIES = [
+  "client/default.ts",
+  "client/bare.ts",
+  "client/react.ts",
+];
 
 const inputs = (files: string[]) =>
   Object.fromEntries(
@@ -56,6 +62,7 @@ await build({
 // Relative base: the MCP panel imports the client from another origin, so chunks resolve against the client's own URL.
 await build({
   ...shared,
+  plugins: [sharedReact(), react()],
   base: "./",
   build: {
     outDir: CLIENT_DIST,
@@ -64,6 +71,17 @@ await build({
     rolldownOptions: {
       input: inputs(CLIENT_ENTRIES),
       preserveEntrySignatures: "exports-only",
+      // The panel brings its own React: keep the real one out of chunks the page client shares.
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "react",
+              test: /[/\\]node_modules[/\\](react|react-dom|scheduler)[/\\]|[/\\]react-global\.ts$/,
+            },
+          ],
+        },
+      },
     },
   },
 });
@@ -82,6 +100,25 @@ await build({
         format: "es",
         codeSplitting: false,
         entryFileNames: path.basename(PANEL_LOADER),
+      },
+    },
+  },
+});
+
+// /dev/panel's host page, inlined like the loader.
+await build({
+  ...shared,
+  build: {
+    outDir: path.dirname(PANEL_DEV_HOST),
+    emptyOutDir: false,
+    minify: true,
+    modulePreload: false,
+    rolldownOptions: {
+      input: path.join(SRC_DIR, "mcp", "app", "dev-host.ts"),
+      output: {
+        format: "es",
+        codeSplitting: false,
+        entryFileNames: path.basename(PANEL_DEV_HOST),
       },
     },
   },

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { PANEL_LOADER } from "../../paths";
+import { PANEL_DEV_HOST, PANEL_LOADER } from "../../paths";
 import { codeOf } from "../../errors";
 import {
   LOADING_MARKUP,
@@ -7,26 +7,39 @@ import {
   STATUS_ID,
 } from "../../render/panel-message";
 
-async function builtLoader(): Promise<string> {
+async function built(file: string): Promise<string> {
   try {
-    return await readFile(PANEL_LOADER, "utf8");
+    return await readFile(file, "utf8");
   } catch (err) {
     if (codeOf(err) !== "ENOENT") throw err;
-    throw new Error(
-      `no built panel loader at ${PANEL_LOADER}: run bun run build, or pass --dev`,
-      { cause: err },
-    );
+    throw new Error(`no built ${file}: run bun run build, or pass --dev`, {
+      cause: err,
+    });
   }
 }
+
+const bundled = (
+  dev: boolean,
+  file: string,
+  source: "loader" | "devHost",
+): Promise<string> =>
+  dev
+    ? import("./panel-bundle").then((m) => m.bundleOne(m.PANEL_SOURCES[source]))
+    : built(file);
+
+export const inlineScript = (code: string) =>
+  code.replaceAll("</script", String.raw`<\/script`);
+
+// The /dev/panel host's script (dev-host.ts).
+export const devHostScript = (dev: boolean) =>
+  bundled(dev, PANEL_DEV_HOST, "devHost");
 
 let html: Promise<string> | undefined;
 
 // Self-contained like the SDK's examples: the view connects to the host before anything loads from this server.
 // The first success is cached for the process; later `dev` values are ignored.
 export function panelHtml(dev: boolean): Promise<string> {
-  html ??= (
-    dev ? import("./panel-bundle").then((m) => m.bundleLoader()) : builtLoader()
-  ).then(
+  html ??= bundled(dev, PANEL_LOADER, "loader").then(
     (loader) => `<!doctype html>
 <html lang="en">
   <head>
@@ -37,7 +50,7 @@ export function panelHtml(dev: boolean): Promise<string> {
   <body>
     <div id="${STATUS_ID}">${LOADING_MARKUP}</div>
     <div id="root"></div>
-    <script type="module">${loader.replaceAll("</script", String.raw`<\/script`)}</script>
+    <script type="module">${inlineScript(loader)}</script>
   </body>
 </html>`,
     (err: unknown) => {

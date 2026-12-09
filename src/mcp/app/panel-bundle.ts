@@ -3,10 +3,13 @@ import { build, type Rollup } from "vite";
 import { SERVE_ROOT, SRC_DIR } from "../../paths";
 import { stderrLogger } from "../../render/vite-log";
 
-const LOADER = path.join(SRC_DIR, "mcp", "app", "loader.ts");
+export const PANEL_SOURCES = {
+  loader: path.join(SRC_DIR, "mcp", "app", "loader.ts"),
+  devHost: path.join(SRC_DIR, "mcp", "app", "dev-host.ts"),
+};
 
-// --dev: the loader bundled from source.
-export async function bundleLoader(): Promise<string> {
+// --dev: one of PANEL_SOURCES bundled from source into a single module.
+export async function bundleOne(source: string): Promise<string> {
   const out = await build({
     root: SERVE_ROOT,
     configFile: false,
@@ -21,7 +24,7 @@ export async function bundleLoader(): Promise<string> {
       minify: true,
       modulePreload: false,
       rolldownOptions: {
-        input: LOADER,
+        input: source,
         output: { format: "es", codeSplitting: false },
       },
     },
@@ -30,6 +33,6 @@ export async function bundleLoader(): Promise<string> {
   const chunk = outputs
     .flatMap((o) => ("output" in o ? o.output : []))
     .find((f): f is Rollup.OutputChunk => f.type === "chunk" && f.isEntry);
-  if (!chunk) throw new Error("panel loader: no entry chunk");
+  if (!chunk) throw new Error(`${source}: no entry chunk`);
   return chunk.code;
 }

@@ -11,6 +11,12 @@ export const RENDER_DIR = path.join(SRC_DIR, "render");
 export const SSR_DIST = path.join(SERVE_ROOT, "dist", "ssr");
 export const CLIENT_DIST = path.join(SERVE_ROOT, "dist", "client");
 export const PANEL_LOADER = path.join(SERVE_ROOT, "dist", "panel", "loader.js");
+export const PANEL_DEV_HOST = path.join(
+  SERVE_ROOT,
+  "dist",
+  "panel",
+  "dev-host.js",
+);
 
 function nodeModulesChain(fromDir: string): string[] {
   const dirs: string[] = [];

@@ -28,6 +28,7 @@ import {
   serveStatus,
 } from "../auth/sign-in-route";
 import { serveSite, serveStart, type PageRender } from "./site-route";
+import { DEV_PANEL_PATH, serveDevPanel } from "./dev-panel-route";
 import { startHttpServer } from "./listen";
 import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender, type RenderCheck } from "../render/ssr";
@@ -210,6 +211,8 @@ export function routeHandler(
         check,
       );
     if (pathname === "/favicon.ico") return serveFavicon(res);
+    if (pathname === DEV_PANEL_PATH)
+      return serveDevPanel(site, options, res, url, port, check);
     if (await serveSite(render, site, options, res, url, check, data, port))
       return;
     if (serveFont(res, pathname)) return;

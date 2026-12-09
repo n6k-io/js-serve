@@ -6,7 +6,8 @@ type Setup = {
   sandboxUrl: string;
   html: string;
   csp: unknown;
-  result: Parameters<AppBridge["sendToolResult"]>[0];
+  // Absent: the host never sends one.
+  result?: Parameters<AppBridge["sendToolResult"]>[0];
 };
 
 declare global {
@@ -52,6 +53,7 @@ const bridge = new AppBridge(
 );
 bridge.oninitialized = () => {
   state.inits++;
+  if (!result) return;
   void bridge
     .sendToolResult(result)
     .then(() => state.resultSent++)

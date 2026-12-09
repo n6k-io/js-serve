@@ -1,0 +1,32 @@
+import {
+  AppBridge,
+  PostMessageTransport,
+} from "@modelcontextprotocol/ext-apps/app-bridge";
+import { DEV_PANEL_SETUP_ID, type DevPanelSetup } from "./dev-panel-setup";
+
+const setupText = document.querySelector(`#${DEV_PANEL_SETUP_ID}`)?.textContent;
+if (!setupText) throw new Error(`n6k: no #${DEV_PANEL_SETUP_ID}`);
+const { html, result }: DevPanelSetup = JSON.parse(setupText);
+
+// No allow-same-origin: the panel runs on an opaque origin, cross-origin to the page server as under a real host.
+const frame = document.createElement("iframe");
+frame.sandbox.add("allow-scripts");
+frame.srcdoc = html;
+frame.style.cssText = "position:fixed;inset:0;width:100%;height:100%;border:0";
+document.body.append(frame);
+
+const bridge = new AppBridge(
+  null,
+  { name: "n6k dev panel", version: "1" },
+  { openLinks: {}, logging: {} },
+);
+bridge.onopenlink = async ({ url }) => {
+  window.open(url, "_blank", "noopener");
+  return {};
+};
+bridge.oninitialized = () => {
+  void bridge.sendToolResult(result);
+};
+const view = frame.contentWindow;
+if (!view) throw new Error("n6k: panel frame has no window");
+await bridge.connect(new PostMessageTransport(view, view));

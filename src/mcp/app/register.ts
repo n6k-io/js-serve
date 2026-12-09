@@ -14,7 +14,7 @@ import { panelHtml } from "./panel-html";
 
 const PANEL_URI = "ui://n6k-serve/page";
 // The panel loads its modules from this server; hosts block origins its CSP does not list.
-function panelCsp(base: string) {
+export function panelCsp(base: string) {
   const { port } = new URL(base);
   const hosts = ["127.0.0.1", "localhost"];
   const http = hosts.map((h) => `http://${h}:${port}`);
