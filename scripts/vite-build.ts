@@ -5,10 +5,11 @@ import {
   CLIENT_DIST,
   PANEL_LOADER,
   SERVE_ROOT,
+  RENDER_DIR,
   SRC_DIR,
   SSR_DIST,
 } from "../src/paths";
-import { N6K_RESOLVE } from "../src/vite-plugin";
+import { N6K_RESOLVE } from "../src/render/vite-plugin";
 
 // Input names are source paths without extension: builtModules finds them that way.
 const SSR_ENTRIES = [
@@ -24,7 +25,7 @@ const inputs = (files: string[]) =>
   Object.fromEntries(
     files.map((file) => [
       file.replace(/\.tsx?$/, ""),
-      path.join(SRC_DIR, file),
+      path.join(RENDER_DIR, file),
     ]),
   );
 
@@ -76,7 +77,7 @@ await build({
     minify: true,
     modulePreload: false,
     rolldownOptions: {
-      input: path.join(SRC_DIR, "mcp-app", "loader.ts"),
+      input: path.join(SRC_DIR, "mcp", "app", "loader.ts"),
       output: {
         format: "es",
         codeSplitting: false,

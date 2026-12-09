@@ -57,12 +57,12 @@ export default [
   },
   {
     // Copied from template: the @n6k.io/ui component set is cast to MDXComponents.
-    files: ["src/mdx-components.tsx"],
+    files: ["src/render/mdx-components.tsx"],
     rules: { "@typescript-eslint/consistent-type-assertions": "off" },
   },
   {
     // Rollup/Vite hooks receive their plugin context as `this`.
-    files: ["src/vite-plugin.ts"],
+    files: ["src/render/vite-plugin.ts"],
     rules: { "unicorn/no-this-outside-of-class": "off" },
   },
   {

@@ -3,7 +3,7 @@ import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import type { Subprocess } from "bun";
 import { expect } from "bun:test";
-import { stopPageServer } from "../src/mcp-harness";
+import { stopPageServer } from "../src/mcp/harness";
 
 const CLI = path.join(import.meta.dir, "..", "src", "cli.ts");
 export const N6KD = Bun.which("n6kd");

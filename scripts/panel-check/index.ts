@@ -9,7 +9,7 @@ import {
   spawnMcp,
   stopPageServer,
   tempHome,
-} from "../../src/mcp-harness";
+} from "../../src/mcp/harness";
 
 const CHROME =
   process.env.CHROME ??
