@@ -46,21 +46,36 @@ INSERT INTO app.main.orders VALUES (1, 'alice'), (2, 'bob'), (3, 'alice');
     args.push("--perms", perms);
   }
   if (options.apiKey) args.push("--api-key", options.apiKey);
-  const port = 20_000 + Math.floor(Math.random() * 20_000);
-  const proc: Subprocess = Bun.spawn(
-    [N6KD!, ...args, "--addr", `127.0.0.1:${port}`],
-    { stdout: "ignore", stderr: "ignore" },
-  );
+  const proc = Bun.spawn([N6KD!, ...args, "--addr", "127.0.0.1:0"], {
+    stdout: "ignore",
+    stderr: "pipe",
+  });
   cleanups.push(() => proc.kill());
-  for (let i = 0; i < 100; i++) {
-    const up = await fetch(`http://127.0.0.1:${port}/`).then(
-      () => true,
-      () => false,
+  return `ws://${await listeningOn(proc)}/ws`;
+}
+
+// The host:port n6kd logs once it listens; stderr is drained to the end so it never blocks.
+async function listeningOn(proc: Subprocess<"ignore", "ignore", "pipe">) {
+  const found = Promise.withResolvers<string>();
+  let log = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    let ready = false;
+    for await (const chunk of proc.stderr) {
+      if (ready) continue;
+      log += decoder.decode(chunk);
+      const at = /listening on (\S+)/.exec(log);
+      if (!at) continue;
+      ready = true;
+      found.resolve(at[1]!);
+    }
+    found.reject(
+      new Error(
+        `n6kd exited with ${await proc.exited} before listening:\n${log}`,
+      ),
     );
-    if (up) return `ws://127.0.0.1:${port}/ws`;
-    await Bun.sleep(100);
-  }
-  throw new Error(`n6kd not listening on ${port}`);
+  })();
+  return found.promise;
 }
 
 // `n6k-serve mcp` with servers in its config and a fresh HOME, so no logins are stored.
@@ -112,9 +127,12 @@ export async function runAgent(
     stdout: "pipe",
     stderr: "pipe",
   });
-  const out = await new Response(proc.stdout).text();
-  if ((await proc.exited) !== 0)
-    throw new Error(`claude -p: ${await new Response(proc.stderr).text()}`);
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (code !== 0) throw new Error(`claude -p: ${err}`);
   const run: Run = { toolCalls: [], text: "" };
   let done = false;
   for (const line of out.split("\n")) {
