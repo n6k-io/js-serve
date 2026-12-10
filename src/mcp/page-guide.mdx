@@ -1,0 +1,50 @@
+---
+title: Example page
+---
+
+{/* Pages are read and edited by people. Write them to be read. */}
+
+<Title>Example page</Title>
+
+::Select[category]{label="Category" options="A,B,C" default="A"}
+
+{/* Put SQL used by more than one component in an export const, named for what it holds. */}
+export const recentEvents = `
+  SELECT *
+  FROM catalog.schema.events
+  WHERE category = '${category}'
+    -- Comment SQL whose purpose is not obvious, saying why, not what:
+    -- 30 days back from the latest event, so the page still shows data when loads fall behind.
+    AND event_date > (SELECT max(event_date) - 30 FROM catalog.schema.events)
+`;
+
+{/* Use an MDX comment when a reader of the page source needs context the component does not show. */}
+{/* Same 30 days as the chart and table below, so the three can be compared. */}
+<Metric label="Average per day"
+  query={`
+  SELECT
+    -- Name columns for what they hold: average_per_day, not a or val.
+    -- Days with no events are left out, not counted as zero.
+    sum(value) / count(DISTINCT event_date) AS average_per_day
+  FROM (${recentEvents})
+  `} />
+
+{/* Put one SQL clause per line and indent continuations, so each query reads top to bottom. */}
+<LineChart x="day" y="total"
+  query={`
+  SELECT
+    event_date AS day,
+    sum(sum(value)) OVER (ORDER BY event_date) AS total
+  FROM (${recentEvents})
+  GROUP BY event_date
+  ORDER BY event_date
+  `} />
+
+{/* Do not comment what the code already says, or what the component docs already cover. */}
+<Table
+  query={`
+  SELECT event_date, value
+  FROM (${recentEvents})
+  ORDER BY value DESC
+  LIMIT 10
+  `} />

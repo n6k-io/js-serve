@@ -5,6 +5,7 @@ import { z } from "zod";
 import { describeComponent, searchComponents } from "./component-docs";
 import { PANEL_META, hasPanel, registerPanel, shown } from "./app/register";
 import { INSTRUCTIONS } from "./instructions";
+import { PAGE_GUIDE } from "./page-guide";
 import type { Logger } from "../log";
 import { registerData } from "./data";
 import { logTraffic } from "./log";
@@ -16,7 +17,7 @@ import { CHECK_WAIT_MS, MAX_CHECK_MS, renderReport } from "../render/report";
 const newPageId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
 
 const SET_PAGE_BASE =
-  "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Give the page a title with `title:` in the frontmatter. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts.";
+  "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Give the page a title with `title:` in the frontmatter. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts. Read page_guide before your first set_page.";
 const SET_PAGE_CHECK = `It is then rendered with ${CHECK_WAIT_MS}ms of data. The reply says what was checked and lists errors, which break that part of the page: fix them and set_page again. Parts still loading are not errors: check_page checks them with a longer wait.`;
 const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. ${SET_PAGE_CHECK} The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.`;
 const SET_PAGE_URL = `${SET_PAGE_BASE} Returns the build error, if any, or the page's URL. ${SET_PAGE_CHECK}`;
@@ -63,6 +64,12 @@ export function createMcp(
       inputSchema: z.object({ name: z.string() }),
     },
     ({ name: component }) => text(describeComponent(component)),
+  );
+
+  mcp.registerTool(
+    "page_guide",
+    { description: "How to write a readable page, with an example." },
+    () => text(PAGE_GUIDE),
   );
 
   mcp.registerTool(

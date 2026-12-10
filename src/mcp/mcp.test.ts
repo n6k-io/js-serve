@@ -82,6 +82,16 @@ test("mcp serves, lists and removes a page over stdio", async () => {
   expect(await mcp.proc.exited).toBe(0);
 }, 90_000);
 
+test("the guide's example page builds", async () => {
+  const mcp = started(home());
+  await mcp.init();
+  const guide = await mcp.call("page_guide");
+  const example = /```mdx\n([\s\S]*?)```/.exec(guide.text)?.[1];
+  expect(example).toBeDefined();
+  const set = await settled(mcp, "set_page", { mdx: example! });
+  expect(set.isError).toBe(false);
+}, 90_000);
+
 test("every mcp process shares one page server; pages outlive it", async () => {
   const dir = home();
   const [a, b] = [started(dir), started(dir)];
