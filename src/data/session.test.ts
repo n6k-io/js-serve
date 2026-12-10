@@ -71,7 +71,10 @@ afterAll(() => {
 });
 
 // A session on a config file of its own, reading logins `n6kd auth login` stores under home.
-function session(home = mkdtempSync(path.join(tmpdir(), "n6k-session-"))) {
+function session(
+  home = mkdtempSync(path.join(tmpdir(), "n6k-session-")),
+  issuer?: string,
+) {
   const store = new SavedLogins(secretDir({ HOME: home }));
   const tokens = new LoginTokens(store, QUIET);
   const file = path.join(home, "servers.yaml");
@@ -83,6 +86,7 @@ function session(home = mkdtempSync(path.join(tmpdir(), "n6k-session-"))) {
       return tokens.token(url);
     },
     forget: (url) => tokens.forget(url),
+    issuer: async () => issuer,
     signInLink: async () => {},
     logout: async (url) => [scopeOf(url)],
   });
@@ -205,10 +209,12 @@ test.skipIf(!N6KD)(
 );
 
 test.skipIf(!N6KD)(
-  "a login stored while running is used without a restart",
+  "a login stored while running is used without a restart, in place of what the name last dialed",
   async () => {
     const locked = await n6kd(["-c", "SELECT 1", "--api-key", "k3y"]);
-    const { s, home, reads } = session();
+    const { s, file, home, reads } = session(undefined, "https://idp");
+    await s.addServer("locked", shared.ws);
+    await Bun.write(file, "servers: {}\n");
     await expect(s.addServer("locked", locked.ws)).rejects.toThrow(
       "needs a sign-in",
     );
