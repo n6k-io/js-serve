@@ -40,6 +40,19 @@ test("panel log writes the posted JSON under `panel`", async () => {
   expect(lines[0]!.msg).toBe("panel");
 });
 
+test("panel log writes a posted error at error level", async () => {
+  const { status, lines } = await post(
+    JSON.stringify({ error: { message: "boom" }, source: "error" }),
+  );
+  expect(status).toBe(200);
+  expect(lines[0]!.level).toBe(50);
+  expect(lines[0]!.msg).toBe("panel error");
+  expect(lines[0]!.panel).toEqual({
+    error: { message: "boom" },
+    source: "error",
+  });
+});
+
 test("panel log refuses without a token", async () => {
   const { status, lines } = await post("{}", { refused: true });
   expect(status).toBe(403);

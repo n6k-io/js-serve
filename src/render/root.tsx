@@ -3,7 +3,7 @@ import { serverN6k } from "@n6k.io/db";
 import type { Connect, MetadataFns } from "@n6k.io/ui/duckdb";
 import type { QueryClient } from "@tanstack/react-query";
 import { DataTree, type DataState } from "../data/tree";
-import { PANEL_SIGN_OUT } from "../mcp/app/panel-flag";
+import { panelHost } from "../mcp/app/panel-host";
 import { serverUrl, viewHeaders } from "./page-origin";
 import { QUERY_PREFIX, httpConnection } from "../data/query-wire";
 import { LOGOUT_PATH, STATUS_PREFIX, type PageStatus } from "../auth/sign-in";
@@ -15,9 +15,9 @@ function route(prefix: string, page: string): string {
 // The panel cannot reload into its page: its loader signs out and waits for the
 // next sign-in, and the page then reads again.
 async function signOut(client: QueryClient | undefined): Promise<boolean> {
-  const panel: unknown = Reflect.get(globalThis, PANEL_SIGN_OUT);
-  if (typeof panel === "function") {
-    await panel();
+  const panel = panelHost();
+  if (panel) {
+    await panel.signOut();
     await client?.invalidateQueries();
     return true;
   }

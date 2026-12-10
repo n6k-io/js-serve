@@ -33,6 +33,8 @@ export async function servePanelLog(
   } catch {
     return send(res, 400, "not JSON");
   }
-  log?.info({ panel }, "panel");
+  if (typeof panel === "object" && panel !== null && "error" in panel)
+    log?.error({ panel }, "panel error");
+  else log?.info({ panel }, "panel");
   send(res, 200, "logged");
 }
