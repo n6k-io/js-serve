@@ -28,19 +28,39 @@ import {
   usage,
   withDataFlags,
   withServerFlags,
+  type Context,
   type DataFlags,
   type ServerFlags,
 } from "./options";
 import { messageOf } from "../errors";
+import { checkRender } from "../render/ssr";
+import { builtModules } from "../render/ssr-modules";
+import { errorLines } from "../render/report";
+import { NO_DATA } from "../data/server-data";
 
 // `page` and `sql`: one .mdx page, its sources from `attach:` and --data.
-export function registerPage(program: Command): void {
+export function registerPage(program: Command, ctx: Context): void {
   withDataFlags(withServerFlags(program.command("page")))
     .description("serve one .mdx page")
     .argument("<page.mdx>")
-    .action(async (arg: string, flags: ServerFlags & DataFlags) => {
-      await servePage(arg, flags, serveOptions(flags), DEFAULT_LAYOUT);
-    });
+    .option(
+      "--static-check",
+      "render once with control defaults and no queries; print errors, exit 1 on any",
+    )
+    .action(
+      async (
+        arg: string,
+        flags: ServerFlags & DataFlags & { staticCheck?: boolean },
+      ) => {
+        await servePage(
+          arg,
+          flags,
+          serveOptions(flags),
+          DEFAULT_LAYOUT,
+          flags.staticCheck ? ctx : undefined,
+        );
+      },
+    );
 
   withDataFlags(withServerFlags(program.command("sql")))
     .description("serve the SQL editor")
@@ -86,12 +106,11 @@ async function servePage(
   flags: DataFlags,
   options: ServeOptions,
   layout: string,
+  staticCheck?: Context,
 ): Promise<void> {
   const mdxPath = path.resolve(arg);
   if (!mdxPath.endsWith(".mdx")) usage(`${arg}: not an .mdx file`);
   if (!existsSync(mdxPath)) usage(`${arg}: no such file`);
-  const saved = new SavedLogins();
-  const logins = new OidcLogins(saved);
 
   const resolveDataFor = (): Record<string, DataSource> => {
     let urls;
@@ -122,6 +141,13 @@ async function servePage(
     },
     dataSources: () => sources,
   };
+  if (staticCheck) {
+    const check = await checkRender(builtModules, page, NO_DATA);
+    for (const error of check.errors) console.error(errorLines(error, false));
+    staticCheck.exit(check.errors.length > 0 ? 1 : 0);
+  }
+  const saved = new SavedLogins();
+  const logins = new OidcLogins(saved);
   const site: Site = {
     resolve: (pathname) => ({ kind: "page", page, rest: pathname }),
     page: (key) => (key === "" ? page : undefined),

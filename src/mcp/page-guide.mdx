@@ -8,7 +8,9 @@ title: Example page
 
 ::Select[category]{label="Category" options="A,B,C" default="A"}
 
-{/* Put SQL used by more than one component in an export const, named for what it holds. */}
+{/* Put SQL used by more than one component in an export const, named for what it holds: recentEvents, not q or data. */}
+{/* An export holds a value: strings, numbers, template literals using controls or other exports. Function calls, arrow functions and export function are refused. */}
+{/* An export cannot reuse a name already in use: an HTML tag (a, p, q, data, title, table, label), a component, a control or its setter, or Math, JSON, Date. */}
 export const recentEvents = `  SELECT *
   FROM catalog.schema.events
   WHERE category = '${category}'

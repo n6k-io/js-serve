@@ -35,10 +35,14 @@ for (const app of [undefined, true, false]) {
       const { tools } = await client.listTools();
       const { resources } = await client.listResources();
       const setPage = tools.find((t) => t.name === "set_page");
+      const updatePage = tools.find((t) => t.name === "update_page");
 
       expect(tools.some((t) => t.name === "show_page")).toBe(on);
       expect(resources.some((r) => r.uri === PANEL_URI)).toBe(on);
       expect(setPage?._meta?.ui).toEqual(
+        on ? expect.objectContaining({ resourceUri: PANEL_URI }) : undefined,
+      );
+      expect(updatePage?._meta?.ui).toEqual(
         on ? expect.objectContaining({ resourceUri: PANEL_URI }) : undefined,
       );
       expect(notifications.filter((m) => m.endsWith("list_changed"))).toEqual(
@@ -74,10 +78,14 @@ test("set_page without the panel returns the page URL", async () => {
 
 test("unknown page ids are errors", async () => {
   const { client } = await connect(true, MCP_APPS);
-  for (const name of ["show_page", "set_page"]) {
+  for (const name of ["show_page", "set_page", "get_page", "update_page"]) {
     const reply = await client.callTool({
       name,
-      arguments: { page: "nope", mdx: "# p\n" },
+      arguments: {
+        page: "nope",
+        mdx: "# p\n",
+        edits: [{ old_text: "p", new_text: "q" }],
+      },
     });
     expect(reply.isError).toBe(true);
   }
