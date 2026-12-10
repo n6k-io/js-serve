@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { customAlphabet } from "nanoid";
 import { z } from "zod";
 import { describeComponents, searchComponents } from "./component-docs";
-import { PANEL_META, hasPanel, registerPanel, shown } from "./app/register";
+import { hasPanel, registerPanel } from "./app/register";
 import { INSTRUCTIONS } from "./instructions";
 import { PAGE_GUIDE } from "./page-guide";
 import { applyEdits } from "./edits";
@@ -21,7 +21,7 @@ const SET_PAGE_BASE =
   "Add a page from mdx content and build it; the reply starts with its id. Pass `page`, an id from an earlier set_page or list_pages, to replace that page instead. Give the page a title with `title:` in the frontmatter. Its SQL reads the catalogs attached with `attach`, by alias (`biglake` in `biglake.sales.orders`); every page sees every alias. Pages have no `attach:` frontmatter. Pages persist across restarts. Read page_guide before your first set_page.";
 const SET_PAGE_CHECK = `It is then rendered with ${CHECK_WAIT_MS}ms of data. The reply says what was checked and lists errors, which break that part of the page: fix them and set_page again. Parts still loading are not errors: check_page checks them with a longer wait.`;
 const PANEL_SHOWN =
-  "The page shows in the side panel: give the user its URL only if they ask for a link or to publish it.";
+  "A page already shown in the side panel refreshes itself when set_page or update_page changes it; call show_page only to show a page that is not shown.";
 const SET_PAGE_PANEL = `${SET_PAGE_BASE} Returns the build error, if any. ${SET_PAGE_CHECK} ${PANEL_SHOWN}`;
 const SET_PAGE_URL = `${SET_PAGE_BASE} Returns the build error, if any, or the page's URL. ${SET_PAGE_CHECK}`;
 const UPDATE_PAGE_BASE =
@@ -108,14 +108,9 @@ export function createMcp(
       head: "Checked:",
       stacks: false,
     });
-    return panel()
-      ? shown(
-          await pages.baseUrl(),
-          pages.pageToken(id),
-          id,
-          `id: ${id}\n${report}`,
-        )
-      : text(`id: ${id}\n${url}\n${report}`);
+    return text(
+      panel() ? `id: ${id}\n${report}` : `id: ${id}\n${url}\n${report}`,
+    );
   };
   const setPage = mcp.registerTool(
     "set_page",
@@ -125,7 +120,6 @@ export function createMcp(
         mdx: z.string(),
         page: z.string().optional(),
       }),
-      _meta: PANEL_META,
     },
     async ({ page, mdx }) => {
       const listed = page === undefined ? [] : await pages.listPages();
@@ -146,7 +140,6 @@ export function createMcp(
           .array(z.object({ old_text: z.string(), new_text: z.string() }))
           .min(1),
       }),
-      _meta: PANEL_META,
     },
     async ({ page, edits }) =>
       store(page, applyEdits(await pages.getPage(page), edits)),
@@ -158,9 +151,7 @@ export function createMcp(
     panelParts.tool.enabled = false;
     panelParts.resource.enabled = false;
     setPage.description = SET_PAGE_URL;
-    setPage._meta = undefined;
     updatePage.description = UPDATE_PAGE_BASE;
-    updatePage._meta = undefined;
   };
   if (app === undefined) mcp.server.oninitialized = settlePanel;
   else settlePanel();

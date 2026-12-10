@@ -39,12 +39,9 @@ for (const app of [undefined, true, false]) {
 
       expect(tools.some((t) => t.name === "show_page")).toBe(on);
       expect(resources.some((r) => r.uri === PANEL_URI)).toBe(on);
-      expect(setPage?._meta?.ui).toEqual(
-        on ? expect.objectContaining({ resourceUri: PANEL_URI }) : undefined,
-      );
-      expect(updatePage?._meta?.ui).toEqual(
-        on ? expect.objectContaining({ resourceUri: PANEL_URI }) : undefined,
-      );
+      expect(setPage?._meta?.ui).toBeUndefined();
+      expect(updatePage?._meta?.ui).toBeUndefined();
+      expect(setPage?.description).toContain(on ? "show_page" : "URL");
       expect(notifications.filter((m) => m.endsWith("list_changed"))).toEqual(
         [],
       );
@@ -52,15 +49,23 @@ for (const app of [undefined, true, false]) {
   }
 }
 
-test("set_page with the panel returns the page and its client", async () => {
+test("set_page with the panel leaves showing it to show_page", async () => {
   const { client } = await connect(undefined, MCP_APPS);
-  const reply = await client.callTool({
+  const set = await client.callTool({
     name: "set_page",
     arguments: { mdx: "# p\n" },
   });
+  expect(set.structuredContent).toBeUndefined();
+  expect(set._meta).toBeUndefined();
+  const [first] = set.content as { text: string }[];
+  const id = /^id: (\S+)/.exec(first!.text)?.[1];
+  const reply = await client.callTool({
+    name: "show_page",
+    arguments: { page: id },
+  });
   const content = reply.structuredContent as { page: string; client: string };
   expect(reply._meta).toMatchObject({ ui: { resourceUri: PANEL_URI } });
-  expect(content.page).toMatch(/^[0-9a-z]{12}$/);
+  expect(content.page).toBe(id!);
   expect(content.client.startsWith(BASE)).toBe(true);
 });
 
@@ -128,9 +133,14 @@ test("the panel client and what it imports load cross-origin from the real page 
   const mcp = started();
   await mcp.init(MCP_APPS);
   await settled(mcp, "list_pages");
-  const reply = await mcp.request("tools/call", {
+  const set = await mcp.request("tools/call", {
     name: "set_page",
     arguments: { mdx: "# hello panel\n" },
+  });
+  const page = /^id: (\S+)/.exec(set.result?.content?.[0]?.text ?? "")?.[1];
+  const reply = await mcp.request("tools/call", {
+    name: "show_page",
+    arguments: { page },
   });
   const { client } = reply.result?.structuredContent as { client: string };
   const start = await fetch(client, { headers: ORIGIN });
