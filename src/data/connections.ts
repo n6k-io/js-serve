@@ -302,6 +302,31 @@ export class DataConnections {
     await this.rows(`SELECT * FROM n6k_disconnect(${sql(id)})`);
   }
 
+  // A server waits on a sign-in and the stored logins have changed since.
+  signInArrived(): boolean {
+    const now = this.logins?.stamp?.();
+    for (const state of this.states.values())
+      if (
+        state.kind === "needs-sign-in" &&
+        state.stamp !== undefined &&
+        state.stamp !== now
+      )
+        return true;
+    return false;
+  }
+
+  // Drops the DuckDB and every connection; the next call opens a new one.
+  reset(): void {
+    this.stop();
+    for (const transport of this.texts.values()) void transport.close();
+    this.texts = new Map();
+    this.ids.clear();
+    this.urls.clear();
+    this.tokens.clear();
+    this.mcp.clear();
+    this.states.clear();
+  }
+
   stop(): void {
     void this.created?.then(
       (c) => c.dispose(),

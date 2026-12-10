@@ -70,7 +70,18 @@ export class DataCore {
     };
   }
 
+  // After a sign-in, start on a new DuckDB so nothing dialed before it is reused.
+  private rebuildOnSignIn(): void {
+    if (!this.conns.signInArrived()) return;
+    this.log.info("sign-in arrived; rebuilding the DuckDB");
+    this.remotes.closeAll();
+    this.attached.clear();
+    this.checked = undefined;
+    this.conns.reset();
+  }
+
   protected async connect(name: string): Promise<string> {
+    this.rebuildOnSignIn();
     const id = await this.conns.connect(name, this.server(name));
     try {
       await this.remotes.sync(name);
@@ -127,6 +138,7 @@ export class DataCore {
   // Attaches what is configured but not yet attached; an alias that fails is left out.
   protected async attachAll(): Promise<Record<string, string>> {
     const failures: Record<string, string> = {};
+    this.rebuildOnSignIn();
     await this.prune(this.config());
     const refused = await this.conns.refreshTokens();
     for (const [alias, { server }] of Object.entries(this.config().aliases)) {

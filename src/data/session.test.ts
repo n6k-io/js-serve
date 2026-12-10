@@ -73,7 +73,7 @@ afterAll(() => {
 // A session on a config file of its own, reading logins `n6kd auth login` stores under home.
 function session(
   home = mkdtempSync(path.join(tmpdir(), "n6k-session-")),
-  issuer?: string,
+  signsIn?: string,
 ) {
   const store = new SavedLogins(secretDir({ HOME: home }));
   const tokens = new LoginTokens(store, QUIET);
@@ -86,7 +86,7 @@ function session(
       return tokens.token(url);
     },
     forget: (url) => tokens.forget(url),
-    issuer: async () => issuer,
+    issuer: async (url) => (url === signsIn ? "https://idp" : undefined),
     signInLink: async () => {},
     logout: async (url) => [scopeOf(url)],
   });
@@ -212,7 +212,7 @@ test.skipIf(!N6KD)(
   "a login stored while running is used without a restart, in place of what the name last dialed",
   async () => {
     const locked = await n6kd(["-c", "SELECT 1", "--api-key", "k3y"]);
-    const { s, file, home, reads } = session(undefined, "https://idp");
+    const { s, file, home, reads } = session(undefined, locked.ws);
     await s.addServer("locked", shared.ws);
     await Bun.write(file, "servers: {}\n");
     await expect(s.addServer("locked", locked.ws)).rejects.toThrow(
