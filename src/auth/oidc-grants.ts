@@ -87,6 +87,15 @@ export function protectedResourceUrl(wsUrl: string): string {
   return `${scheme}//${url.host}${PROTECTED_RESOURCE_PATH}`;
 }
 
+// Uncached: false when the server is down or publishes no sign-in.
+export async function offersSignIn(wsUrl: string): Promise<boolean> {
+  try {
+    return (await discover(wsUrl)) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 // Undefined when the server publishes no protected-resource metadata.
 export async function discover(wsUrl: string): Promise<Endpoints | undefined> {
   const metadataUrl = protectedResourceUrl(wsUrl);

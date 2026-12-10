@@ -16,14 +16,10 @@ import {
 } from "./duckdb";
 import type { Logger } from "../log";
 import { LoginRejected } from "../auth/login-tokens";
+import { NoLogin, connectFailure, issuerOf } from "./connect-failure";
 import { extensionUrl } from "./n6k-url";
 import { TextTransport } from "../mcp/remote";
-import {
-  RETRY_MAX_MS,
-  RETRY_MIN_MS,
-  type Failed,
-  type ServerState,
-} from "./server-state";
+import type { Failed, ServerState } from "./server-state";
 
 import { messageOf } from "../errors";
 import type { Native } from "../native";
@@ -39,6 +35,8 @@ export type LoginHooks = {
   logout: (wsUrl: string) => Promise<string[]>;
   // The issuer that signs in to the server, if it offers sign-in.
   issuer?: (wsUrl: string) => Promise<string | undefined>;
+  // Uncached, unlike issuer: false when the server is down.
+  offersSignIn?: (wsUrl: string) => Promise<boolean>;
   // Differs once a stored login has changed.
   stamp?: () => string;
 };
@@ -150,7 +148,13 @@ export class DataConnections {
       } catch (err) {
         this.log.warn({ server: name, err }, "token refresh failed");
         if (err instanceof LoginRejected) {
-          const next = await this.failure(wsUrl, err, stamp);
+          const next = await connectFailure(
+            this.logins,
+            this.log,
+            wsUrl,
+            err,
+            stamp,
+          );
           this.states.set(name, next);
           failed[name] = next.error.message;
         } else failed[name] = messageOf(err);
@@ -211,74 +215,36 @@ export class DataConnections {
       this.states.set(name, { kind: "connected" });
       return id;
     } catch (err) {
-      const next = await this.failure(wsUrl, err, stamp, before);
+      const next = await connectFailure(
+        this.logins,
+        this.log,
+        wsUrl,
+        err,
+        stamp,
+        before,
+      );
       this.states.set(name, next);
       throw next.error;
     }
   }
 
   private async dialSignedIn(name: string, wsUrl: string): Promise<string> {
+    if (
+      (await this.logins?.token(wsUrl)) === undefined &&
+      (await issuerOf(this.logins, this.log, wsUrl)) !== undefined
+    )
+      throw new NoLogin();
     try {
       await this.setToken(wsUrl);
       return await this.dial(name, wsUrl);
     } catch (err) {
+      // Interim: matches text until duckdb-n6k-protocol sends a typed auth error.
       if (!messageOf(err).includes(UNAUTHORIZED)) throw err;
     }
     // The login may have been stored or replaced since the token was read.
     this.logins?.forget(wsUrl);
     await this.setToken(wsUrl);
     return await this.dial(name, wsUrl);
-  }
-
-  // stamp: the stored logins as they were before the attempt.
-  private async failure(
-    wsUrl: string,
-    err: unknown,
-    stamp: string | undefined,
-    before?: ServerState,
-  ): Promise<Failed> {
-    this.log.warn({ err, wsUrl }, "connect failed");
-    const message = messageOf(err);
-    const rejected = err instanceof LoginRejected;
-    if (!rejected && !message.includes(UNAUTHORIZED)) {
-      const wait =
-        before?.kind === "unreachable"
-          ? Math.min(before.wait * 2, RETRY_MAX_MS)
-          : RETRY_MIN_MS;
-      return {
-        kind: "unreachable",
-        error: new DataError(`connect to ${wsUrl} failed: ${message}`),
-        retryAt: Date.now() + wait,
-        wait,
-      };
-    }
-    const { host } = new URL(wsUrl);
-    let link: string | undefined;
-    let linkFailed = "";
-    try {
-      link = await this.logins?.signInLink(wsUrl);
-    } catch (err) {
-      linkFailed = ` (making a sign-in link failed: ${messageOf(err)})`;
-      this.log.warn({ err, wsUrl }, "sign-in link failed");
-    }
-    const why = rejected
-      ? "the saved login has expired or was revoked"
-      : "no login is saved for it";
-    const how = link
-      ? `Ask the user to sign in, then retry; nothing needs restarting.\nSign in: ${link}\nOr run: n6kd auth login ${host}`
-      : `Ask the user to run \`n6kd auth login ${host}\`, then retry; nothing needs restarting${linkFailed}.`;
-    let issuer: string | undefined;
-    try {
-      issuer = await this.logins?.issuer?.(wsUrl);
-    } catch (err) {
-      this.log.warn({ err, wsUrl }, "sign-in issuer lookup failed");
-    }
-    return {
-      kind: "needs-sign-in",
-      issuer,
-      stamp,
-      error: new DataError(`${host} needs a sign-in: ${why}. ${how}`),
-    };
   }
 
   private served(name: string, capabilities: unknown): void {

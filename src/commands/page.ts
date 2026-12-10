@@ -8,6 +8,7 @@ import { DataCore, sessionData, sourcesConfig } from "../data/core";
 import { sourceUrl } from "../http/files-route";
 import { LoginTokens } from "../auth/login-tokens";
 import { OidcLogins } from "../auth/oidc";
+import { offersSignIn } from "../auth/oidc-grants";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
 import { stderrLog } from "../log";
 import { SavedLogins, scopeOf } from "../auth/saved-logins";
@@ -140,6 +141,7 @@ async function servePage(
       token: async (url) => tokenFor(url) ?? tokens.token(url),
       forget: (url) => tokens.forget(url),
       issuer: (url: string) => logins.status(url).then((s) => s?.issuer),
+      offersSignIn,
       stamp: () => saved.stamp(),
       signInLink: async (url) => {
         if (!(await logins.status(url))) return;

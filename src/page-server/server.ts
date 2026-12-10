@@ -9,6 +9,7 @@ import { pageData } from "../render/page-data";
 import { PageStore } from "./store";
 import { nativeOrReason } from "../native";
 import { OidcLogins } from "../auth/oidc";
+import { offersSignIn } from "../auth/oidc-grants";
 import { openLog, stderrLog } from "../log";
 import { LoginTokens } from "../auth/login-tokens";
 import { scopeOf } from "../auth/saved-logins";
@@ -67,6 +68,7 @@ export async function runPageServer(
       return saved.remove(scopeOf(url));
     },
     issuer: (url: string) => logins.status(url).then((s) => s?.issuer),
+    offersSignIn,
     stamp: () => saved.stamp(),
     signInLink: async (url: string) => {
       if (!(await logins.status(url))) return;
