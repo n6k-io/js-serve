@@ -167,7 +167,7 @@ test("the core tools are listed", async () => {
       "check_page",
       "sign_in",
       "search_components",
-      "describe_component",
+      "describe_components",
     ]),
   );
 });

@@ -22,6 +22,7 @@
   "scripts": {
     "build": "bun --bun tsdown && bun scripts/vite-build.ts",
     "prepack": "bun run build",
+    "restart": "bun run build && bun src/cli.ts mcp server restart",
     "test": "bun test",
     "test:panel": "bun scripts/panel-check/index.ts && bun scripts/panel-check/index.ts --dev",
     "eval": "N6K_EVALS=1 bun test evals",
@@ -41,7 +42,7 @@
     "@n6k.io/build": "^0.8.6",
     "@n6k.io/db": "^0.14.0",
     "@n6k.io/runtime": "^0.2.2",
-    "@n6k.io/ui": "^0.12.2",
+    "@n6k.io/ui": "^0.12.3",
     "@tailwindcss/node": "^4.3.5",
     "@tailwindcss/oxide": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",

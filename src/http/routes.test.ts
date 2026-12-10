@@ -226,6 +226,7 @@ const ROUTES: [string, RequestInit, number][] = [
   ["_n6k/css/p", {}, 200],
   ["_n6k/login/a?page=p", {}, 303],
   ["_n6k/logout", { method: "POST" }, 200],
+  ["_n6k/panel-log", { method: "POST", body: "{}" }, 200],
 ];
 
 const status = (route: string, init: RequestInit) =>
@@ -249,7 +250,7 @@ test("a page token opens only its own page", async () => {
   const other = { "x-n6k-token": TEST_AUTH.pageToken("q") };
   for (const [route, init, ok] of ROUTES) {
     expect(await status(route, { ...init, headers: own })).toEqual([route, ok]);
-    if (route !== "_n6k/logout")
+    if (route !== "_n6k/logout" && route !== "_n6k/panel-log")
       expect(await status(route, { ...init, headers: other })).toEqual([
         route,
         403,

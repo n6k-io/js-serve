@@ -29,6 +29,7 @@ import {
 } from "../auth/sign-in-route";
 import { serveSite, serveStart, type PageRender } from "./site-route";
 import { serveDev } from "./dev-panel-route";
+import { servePanelLog } from "./panel-log-route";
 import { startHttpServer } from "./listen";
 import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender, type RenderCheck } from "../render/ssr";
@@ -36,7 +37,12 @@ import type { SsrLoader } from "../render/ssr-modules";
 import { serveQuery } from "../data/query-route";
 import { QUERY_PREFIX } from "../data/query-wire";
 import { NO_DATA, type ServerData } from "../data/server-data";
-import { CSS_PREFIX, EVENTS_PREFIX, START_PREFIX } from "../request";
+import {
+  CSS_PREFIX,
+  EVENTS_PREFIX,
+  PANEL_LOG_PATH,
+  START_PREFIX,
+} from "../request";
 import type { PageSource } from "../render/vite-plugin";
 
 export type ServedPage = PageSource & { title: string };
@@ -195,8 +201,12 @@ export function routeHandler(
     if (pathname.startsWith(AUTH_PREFIX)) return serveAuth(options, res, url);
     if (pathname === CALLBACK_PATH)
       return serveCallback(options, render, res, url);
-    if (pathname === LOGOUT_PATH)
-      return serveLogout(options, req, res, () => check(ANY_PAGE));
+    const anyPage = () => check(ANY_PAGE);
+    const exact = {
+      [LOGOUT_PATH]: () => serveLogout(options, req, res, anyPage),
+      [PANEL_LOG_PATH]: () => servePanelLog(options.log, req, res, anyPage),
+    }[pathname];
+    if (exact) return exact();
     const route = keyed.find(([prefix]) => pathname.startsWith(prefix));
     if (route) return route[1](res, pathname.slice(route[0].length), check);
     if (pathname.startsWith(SIGN_IN_PREFIX))

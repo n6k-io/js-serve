@@ -1,5 +1,10 @@
 import { App } from "@modelcontextprotocol/ext-apps";
-import { ROOT_CSS_META, TOKEN_HEADER, TOKEN_PARAM } from "../../request";
+import {
+  PANEL_LOG_PATH,
+  ROOT_CSS_META,
+  TOKEN_HEADER,
+  TOKEN_PARAM,
+} from "../../request";
 import {
   LOGOUT_PATH,
   SIGN_IN_PREFIX,
@@ -113,6 +118,21 @@ async function whenSignedIn(at: Shown): Promise<boolean> {
   }
 }
 
+let hostLogged = false;
+
+async function logHost(at: Shown): Promise<void> {
+  if (hostLogged) return;
+  hostLogged = true;
+  await fetch(new URL(PANEL_LOG_PATH, at.base), {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: at.token, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      host: app.getHostVersion(),
+      capabilities: app.getHostCapabilities(),
+    }),
+  });
+}
+
 async function signOut(at: Shown): Promise<void> {
   const res = await fetch(new URL(LOGOUT_PATH, at.base), {
     method: "POST",
@@ -134,6 +154,7 @@ app.ontoolresult = async (result) => {
   if (!client || page === undefined || url === undefined || token === undefined)
     return fail("The tool result carries no page.");
   const at: Shown = { base: new URL("/", url).href, page, token, turn };
+  logHost(at).catch((err) => console.error("n6k: panel log", err));
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (!(await whenSignedIn(at))) return;

@@ -2,7 +2,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { customAlphabet } from "nanoid";
 import { z } from "zod";
-import { describeComponent, searchComponents } from "./component-docs";
+import { describeComponents, searchComponents } from "./component-docs";
 import { PANEL_META, hasPanel, registerPanel, shown } from "./app/register";
 import { INSTRUCTIONS } from "./instructions";
 import { PAGE_GUIDE } from "./page-guide";
@@ -64,12 +64,12 @@ export function createMcp(
   );
 
   mcp.registerTool(
-    "describe_component",
+    "describe_components",
     {
-      description: "Props and description of one component or control.",
-      inputSchema: z.object({ name: z.string() }),
+      description: "Props and description of each named component or control.",
+      inputSchema: z.object({ names: z.array(z.string()).min(1) }),
     },
-    ({ name: component }) => text(describeComponent(component)),
+    ({ names }) => text(describeComponents(names)),
   );
 
   mcp.registerTool(

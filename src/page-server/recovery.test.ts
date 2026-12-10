@@ -93,8 +93,8 @@ test("tools answer while the page server never does", async () => {
   const { tools } = await client.listTools();
   expect(tools.length).toBeGreaterThan(0);
   const docs = await client.callTool({
-    name: "describe_component",
-    arguments: { name: "Slider" },
+    name: "describe_components",
+    arguments: { names: ["Slider"] },
   });
   expect(docs.isError).toBeFalsy();
 });

@@ -4,7 +4,9 @@ title: Example page
 
 {/* Pages are read and edited by people. Write them to be read. */}
 
-<Title>Example page</Title>
+# Example page
+
+Events by category over the last 30 days.
 
 ::Select[category]{label="Category" options="A,B,C" default="A"}
 
@@ -21,6 +23,8 @@ export const recentEvents = `  SELECT *
 {/* Use an MDX comment when a reader of the page source needs context the component does not show. */}
 {/* Same 30 days as the chart and table below, so the three can be compared. */}
 
+## Daily average
+
 <Metric
   label="Average per day"
   query={`
@@ -33,6 +37,8 @@ export const recentEvents = `  SELECT *
 />
 
 {/* Put one SQL clause per line and indent continuations, so each query reads top to bottom. */}
+
+## Running total
 
 <LineChart
   x="day"
@@ -48,6 +54,8 @@ export const recentEvents = `  SELECT *
 />
 
 {/* Do not comment what the code already says, or what the component docs already cover. */}
+
+## Top 10 days
 
 <Table
   query={`
