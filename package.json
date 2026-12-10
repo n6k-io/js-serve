@@ -1,6 +1,6 @@
 {
   "name": "@n6k.io/serve",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": false,
   "description": "Serve .mdx pages with live data from n6kd or pykit",
   "repository": "https://github.com/n6k-io/js-serve",
@@ -40,7 +40,7 @@
     "@n6k.io/build": "^0.8.4",
     "@n6k.io/db": "^0.14.0",
     "@n6k.io/runtime": "^0.2.2",
-    "@n6k.io/ui": "^0.12.0",
+    "@n6k.io/ui": "^0.12.2",
     "@tailwindcss/node": "^4.3.5",
     "@tailwindcss/oxide": "^4.3.5",
     "@tailwindcss/typography": "^0.5.20",
