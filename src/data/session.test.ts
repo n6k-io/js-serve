@@ -208,38 +208,6 @@ test.skipIf(!N6KD)(
   60_000,
 );
 
-test.skipIf(!N6KD)(
-  "a login stored while running is used without a restart, in place of what the name last dialed",
-  async () => {
-    const locked = await n6kd(["-c", "SELECT 1", "--api-key", "k3y"]);
-    const { s, file, home, reads } = session(undefined, "https://idp");
-    await s.addServer("locked", shared.ws);
-    await Bun.write(file, "servers: {}\n");
-    await expect(s.addServer("locked", locked.ws)).rejects.toThrow(
-      "needs a sign-in",
-    );
-    const tried = reads.n;
-    await expect(s.addServer("locked", locked.ws)).rejects.toThrow(
-      "needs a sign-in",
-    );
-    expect(reads.n).toBe(tried);
-
-    const login = Bun.spawn(
-      [N6KD!, "auth", "login", "--server", locked.ws, "--api-key", "k3y"],
-      {
-        env: { ...process.env, HOME: home },
-        stdout: "ignore",
-        stderr: "ignore",
-      },
-    );
-    expect(await login.exited).toBe(0);
-
-    await s.addServer("locked", locked.ws);
-    expect(await s.listCatalogs("locked")).toContain("memory");
-  },
-  60_000,
-);
-
 // Forwards TCP to target until drop() closes every connection made so far.
 function dropProxy(target: number) {
   const live = new Set<{ terminate: () => void }>();

@@ -38,7 +38,7 @@
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "@modelcontextprotocol/server": "^2.4.0",
-    "@n6k.io/build": "^0.8.4",
+    "@n6k.io/build": "^0.8.6",
     "@n6k.io/db": "^0.14.0",
     "@n6k.io/runtime": "^0.2.2",
     "@n6k.io/ui": "^0.12.2",

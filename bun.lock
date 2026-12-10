@@ -9,7 +9,7 @@
         "@modelcontextprotocol/client": "^2.4.0",
         "@modelcontextprotocol/ext-apps": "^2.0.4",
         "@modelcontextprotocol/server": "^2.4.0",
-        "@n6k.io/build": "^0.8.4",
+        "@n6k.io/build": "^0.8.6",
         "@n6k.io/db": "^0.14.0",
         "@n6k.io/runtime": "^0.2.2",
         "@n6k.io/ui": "^0.12.2",
@@ -294,7 +294,7 @@
 
     "@msgpack/msgpack": ["@msgpack/msgpack@3.1.3", "", {}, "sha512-47XIizs9XZXvuJgoaJUIE2lFoID8ugvc0jzSHP+Ptfk8nTbnR8g788wv48N03Kx0UkAv559HWRQ3yzOgzlRNUA=="],
 
-    "@n6k.io/build": ["@n6k.io/build@0.8.4", "", { "dependencies": { "estree-util-value-to-estree": "^3.5.0", "handlebars": "^4.7.8", "hast-util-to-jsx-runtime": "^2.3.7", "pino": "^10.3.1", "pino-pretty": "^13.1.3", "remark-directive": "^4.0.0", "remark-gfm": "^4.0.1", "remark-mdx": "^3.1.1", "remark-parse": "^11.0.0", "safe-mdx": "^2.1.0", "shiki": "^4.3.0", "unified": "^11.0.5", "unist-util-visit": "^5.1.0", "vfile": "^6.0.3", "yaml": "^2.9.0", "zod": "^4.3.6" }, "peerDependencies": { "@n6k.io/db": "*", "esbuild": "^0.27.3", "react": "^19.2.4", "react-dom": "^19.2.4", "typescript": "^5 || ^6", "vite": "^8" }, "optionalPeers": ["@n6k.io/db", "react", "react-dom", "vite"], "bin": { "n6k-build": "dist/cli.js" } }, "sha512-5BVEj4l/oXgA1Jd+DUhusEr3RaAJyzEhvP5ULYYXIOEr0vbxy78+D/NyqL5MDU2WiqaxhZba1D0wiU0B/DNPyg=="],
+    "@n6k.io/build": ["@n6k.io/build@0.8.6", "", { "dependencies": { "estree-util-value-to-estree": "^3.5.0", "handlebars": "^4.7.8", "hast-util-to-jsx-runtime": "^2.3.7", "pino": "^10.3.1", "pino-pretty": "^13.1.3", "remark-directive": "^4.0.0", "remark-gfm": "^4.0.1", "remark-mdx": "^3.1.1", "remark-parse": "^11.0.0", "safe-mdx": "^2.1.0", "shiki": "^4.3.0", "unified": "^11.0.5", "unist-util-visit": "^5.1.0", "vfile": "^6.0.3", "yaml": "^2.9.0", "zod": "^4.3.6" }, "peerDependencies": { "@n6k.io/db": "*", "esbuild": "^0.27.3", "react": "^19.2.4", "react-dom": "^19.2.4", "typescript": "^5 || ^6", "vite": "^8" }, "optionalPeers": ["@n6k.io/db", "react", "react-dom", "vite"], "bin": { "n6k-build": "dist/cli.js" } }, "sha512-9ZMgzKbS2No/vIIU81kRRUMPLUhy1gFFCsy4IyQk0NQfIZV1/1kMTyOzKwDyEuEbQCGFD5RFQfZK/oMiOb/JUA=="],
 
     "@n6k.io/db": ["@n6k.io/db@0.14.0", "", { "dependencies": { "@msgpack/msgpack": "^3.1.2", "nanoid": "^6.0.2" }, "peerDependencies": { "@duckdb/duckdb-wasm": "1.33.1-dev114.0", "@duckdb/node-api": "2.0.0-r.1", "apache-arrow": "*" }, "optionalPeers": ["@duckdb/node-api"] }, "sha512-UhLZFLeLDY8OSlrSS6CGsLMs9XGNYkNU9t2vURdCiwsY+RaYuzf3lo4IcEm8gQmTqyc6/uWehO8D9zslHoX0DA=="],
 
