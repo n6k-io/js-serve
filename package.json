@@ -1,7 +1,7 @@
 {
   "name": "@n6k.io/serve",
-  "version": "0.4.3",
-  "n6kClient": "v0.2.11",
+  "version": "0.5.0",
+  "n6kClient": "v0.2.13",
   "private": false,
   "description": "Serve .mdx pages with live data from n6kd or pykit",
   "repository": "https://github.com/n6k-io/js-serve",
@@ -20,6 +20,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "cli": "bun ./src/cli.ts",
     "build": "bun --bun tsdown && bun scripts/vite-build.ts",
     "prepack": "bun run build",
     "restart": "bun run build && bun src/cli.ts mcp server restart",
@@ -50,6 +51,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "commander": "^15.1.0",
     "esbuild": "^0.28.2",
+    "find-process": "^2.1.1",
     "lucide-react": "^1.24.0",
     "nanoid": "^6.0.2",
     "pino": "^10.4.0",

@@ -1,8 +1,9 @@
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { openSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import find from "find-process";
 import { Auth } from "../auth/auth";
 import { codeOf, messageOf } from "../errors";
 import { SERVER_LOG } from "../log";
@@ -62,25 +63,20 @@ async function healthy(lock: Running): Promise<boolean> {
   );
 }
 
-function commandOf(pid: number): string {
-  return spawnSync("ps", ["-o", "command=", "-p", String(pid)], {
-    encoding: "utf8",
-  }).stdout.trim();
+async function commandOf(pid: number): Promise<string> {
+  const [found] = await find("pid", pid);
+  return found?.cmd ?? "";
 }
 
 // The pid in a lock may have been reused by an unrelated process.
-function ours(pid: number): boolean {
-  return commandOf(pid).includes(CLI);
+async function ours(pid: number): Promise<boolean> {
+  const command = await commandOf(pid);
+  return command.includes(CLI);
 }
 
-function portOwner(port: number): number | undefined {
-  const out = spawnSync(
-    "lsof",
-    ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"],
-    { encoding: "utf8" },
-  ).stdout;
-  const line = out.split("\n").find((l) => l.startsWith("p"));
-  return line === undefined ? undefined : Number(line.slice(1));
+async function portOwner(port: number): Promise<number | undefined> {
+  const [found] = await find("port", port);
+  return found?.pid;
 }
 
 function dropLock(pid: number): void {
@@ -118,11 +114,11 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
   return child;
 }
 
-function exitError(code: number, port: number): PagesError {
-  const owner = port === 0 ? undefined : portOwner(port);
-  if (owner !== undefined && !ours(owner))
+async function exitError(code: number, port: number): Promise<PagesError> {
+  const owner = port === 0 ? undefined : await portOwner(port);
+  if (owner !== undefined && !(await ours(owner)))
     return new PagesError(
-      `port ${port} is in use by pid ${owner} (${commandOf(owner)}); not an n6k page server. Free the port or pass --port.`,
+      `port ${port} is in use by pid ${owner} (${await commandOf(owner)}); not an n6k page server. Free the port or pass --port.`,
     );
   return new PagesError(
     `page server exited (code ${code}); see ${SERVER_LOG}. Call restart_server.`,
@@ -158,7 +154,7 @@ export async function findOrStartServer(
       }
     } else if (started && started.exitCode !== null) {
       rmSync(LOCK, { force: true });
-      throw exitError(started.exitCode, options.port);
+      throw await exitError(started.exitCode, options.port);
     }
     await sleep(100);
   }
@@ -179,7 +175,7 @@ async function stopServer(lock: Running): Promise<void> {
   } catch {
     // Signalled below if it is still running.
   }
-  if (!(await exited(lock.pid, STOP_WAIT_MS)) && ours(lock.pid)) {
+  if (!(await exited(lock.pid, STOP_WAIT_MS)) && (await ours(lock.pid))) {
     process.kill(lock.pid, "SIGTERM");
     if (!(await exited(lock.pid, STOP_WAIT_MS)))
       process.kill(lock.pid, "SIGKILL");
