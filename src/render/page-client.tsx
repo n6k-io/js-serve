@@ -9,7 +9,8 @@ import {
 import { hydrate, type DehydratedState } from "@tanstack/react-query";
 import Root from "./root";
 import { PanelMessage } from "./panel-message";
-import { PANEL_FLAG } from "../mcp/app/panel-flag";
+import { panelHost } from "../mcp/app/panel-host";
+import { ReloadContext } from "./reload-context";
 import { newQueryClient } from "../data/query-client";
 import { serverUrl, viewHeaders } from "./page-origin";
 import { PageView, type Layout, type PageJson } from "./page-view";
@@ -197,7 +198,7 @@ let panelMount: { root: ReactRoot; stop: AbortController } | undefined;
 // save re-renders in place; when the page's aliases changed the browser
 // reloads the document and the panel remounts Root.
 export async function mount(key: string, Layout: Layout): Promise<void> {
-  const panel = Reflect.has(globalThis, PANEL_FLAG);
+  const panel = panelHost() !== undefined;
   let client = newQueryClient();
   const state = embedded<DehydratedState>(STATE_ID);
   if (state !== undefined) hydrate(client, state);
@@ -206,17 +207,25 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
   let data = embedded<PageJson>(PAGE_ID) ?? (await fetchPage(key));
   await css;
   let version = 0;
+  const reloadFromMenu = panel
+    ? async () => {
+        await reload();
+        await client.invalidateQueries();
+      }
+    : undefined;
   const tree = (page: PageJson, onCommit?: () => void) => (
     <PageBoundary version={version} onCommit={onCommit}>
-      <Root
-        // Root opens its data connections for the aliases it starts with.
-        key={[key, ...page.aliases].join("\n")}
-        page={key}
-        aliases={page.aliases}
-        client={client}
-      >
-        <PageView data={page} Layout={Layout} />
-      </Root>
+      <ReloadContext value={reloadFromMenu}>
+        <Root
+          // Root opens its data connections for the aliases it starts with.
+          key={[key, ...page.aliases].join("\n")}
+          page={key}
+          aliases={page.aliases}
+          client={client}
+        >
+          <PageView data={page} Layout={Layout} />
+        </Root>
+      </ReloadContext>
     </PageBoundary>
   );
   const container = document.querySelector("#root");

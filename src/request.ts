@@ -51,3 +51,5 @@ export type ServerRender = {
 // A page token (see Auth) in a request header, or the start URL's query.
 export const TOKEN_HEADER = "x-n6k-token";
 export const TOKEN_PARAM = "token";
+
+export const PANEL_LOG_PATH = "/_n6k/panel-log";

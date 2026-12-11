@@ -274,7 +274,7 @@ try {
   );
 
   // Resolves only once signed in again, below.
-  const signedOut = inPanel("globalThis.__n6kPanelSignOut()");
+  const signedOut = inPanel("globalThis.__n6kPanel.signOut()");
   t = await until(signInCard);
   check(signInCard(t), "Sign out shows the sign-in card in the panel");
   const link: string = await inPanel(

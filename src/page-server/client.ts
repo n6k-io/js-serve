@@ -146,6 +146,10 @@ export class PageServerClient {
     );
   }
 
+  async getPage(page: string): Promise<string> {
+    return this.call(`pages/${encodeURIComponent(page)}`);
+  }
+
   async checkPage(page: string, timeoutMs: number): Promise<RenderCheck> {
     return JSON.parse(
       await this.call(

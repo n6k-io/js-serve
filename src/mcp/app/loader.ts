@@ -1,5 +1,10 @@
 import { App } from "@modelcontextprotocol/ext-apps";
-import { ROOT_CSS_META, TOKEN_HEADER, TOKEN_PARAM } from "../../request";
+import {
+  PANEL_LOG_PATH,
+  ROOT_CSS_META,
+  TOKEN_HEADER,
+  TOKEN_PARAM,
+} from "../../request";
 import {
   LOGOUT_PATH,
   SIGN_IN_PREFIX,
@@ -9,7 +14,8 @@ import {
 import { SignInView } from "../../auth/sign-in-view";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { PANEL_FLAG, PANEL_SIGN_OUT } from "./panel-flag";
+import { panelHostFor } from "./panel-host";
+import { PanelErrors } from "./panel-errors";
 import { messageOf } from "../../errors";
 import { provideReact } from "../../render/react-global";
 import { Loading, PanelMessage, STATUS_ID } from "../../render/panel-message";
@@ -20,6 +26,14 @@ const OVERLAY_ID = "n6k-sign-in";
 const WAIT_MS = 60_000;
 
 provideReact();
+
+const errors = new PanelErrors();
+window.addEventListener("error", (event) =>
+  errors.report(event.error ?? event.message, "error"),
+);
+window.addEventListener("unhandledrejection", (event) =>
+  errors.report(event.reason, "unhandledrejection"),
+);
 
 const rootCss = document.querySelector<HTMLMetaElement>(
   `meta[name="${CSS.escape(ROOT_CSS_META)}"]`,
@@ -113,6 +127,64 @@ async function whenSignedIn(at: Shown): Promise<boolean> {
   }
 }
 
+function panelLog(at: Shown, body: unknown): void {
+  // console.error, not reportError: a failed send must not report itself again.
+  fetch(new URL(PANEL_LOG_PATH, at.base), {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: at.token, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch((err: unknown) => console.error("n6k: panel log", err));
+}
+
+let logging = false;
+
+function startLogging(at: Shown): void {
+  if (logging) return;
+  logging = true;
+  panelLog(at, {
+    host: app.getHostVersion(),
+    capabilities: app.getHostCapabilities(),
+  });
+  errors.connect((body) => panelLog(at, body));
+}
+
+async function hostCall(call: Promise<{ isError?: boolean }>, what: string) {
+  const { isError } = await call;
+  if (isError) throw new Error(`the host refused to ${what}`);
+}
+
+function hostFor(at: Shown, url: string) {
+  const pageUrl = new URL(url);
+  pageUrl.searchParams.set(TOKEN_PARAM, at.token);
+  return panelHostFor(
+    app.getHostCapabilities(),
+    { token: at.token, pageUrl: pageUrl.href, signOut: () => signOut(at) },
+    {
+      sendMessage: (text) =>
+        hostCall(
+          app.sendMessage({ role: "user", content: [{ type: "text", text }] }),
+          "send a message",
+        ),
+      downloadFile: (name, text) =>
+        hostCall(
+          app.downloadFile({
+            contents: [
+              {
+                type: "resource",
+                resource: {
+                  uri: `file:///${encodeURIComponent(name)}`,
+                  mimeType: "text/markdown",
+                  text,
+                },
+              },
+            ],
+          }),
+          "download a file",
+        ),
+    },
+  );
+}
+
 async function signOut(at: Shown): Promise<void> {
   const res = await fetch(new URL(LOGOUT_PATH, at.base), {
     method: "POST",
@@ -134,16 +206,14 @@ app.ontoolresult = async (result) => {
   if (!client || page === undefined || url === undefined || token === undefined)
     return fail("The tool result carries no page.");
   const at: Shown = { base: new URL("/", url).href, page, token, turn };
+  startLogging(at);
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     if (!(await whenSignedIn(at))) return;
     timer = setTimeout(() => {
       if (current()) fail(`The page did not load within ${WAIT_MS / 1000}s.`);
     }, WAIT_MS);
-    Object.assign(globalThis, {
-      [PANEL_FLAG]: token,
-      [PANEL_SIGN_OUT]: () => signOut(at),
-    });
+    globalThis.__n6kPanel = hostFor(at, url);
     const start: unknown = Reflect.get(
       await import(/* @vite-ignore */ client),
       "start",

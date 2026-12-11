@@ -1,0 +1,67 @@
+---
+title: Example page
+---
+
+{/* Pages are read and edited by people. Write them to be read. */}
+
+# Example page
+
+Events by category over the last 30 days.
+
+::Select[category]{label="Category" options="A,B,C" default="A"}
+
+{/* Put SQL used by more than one component in an export const, named for what it holds: recentEvents, not q or data. */}
+{/* An export holds a value: strings, numbers, template literals using controls or other exports. Function calls, arrow functions and export function are refused. */}
+{/* An export cannot reuse a name already in use: an HTML tag (a, p, q, data, title, table, label), a component, a control or its setter, or Math, JSON, Date. */}
+export const recentEvents = `  SELECT *
+  FROM catalog.schema.events
+  WHERE category = '${category}'
+    -- Comment SQL whose purpose is not obvious, saying why, not what:
+    -- 30 days back from the latest event, so the page still shows data when loads fall behind.
+    AND event_date > (SELECT max(event_date) - 30 FROM catalog.schema.events)`;
+
+{/* Use an MDX comment when a reader of the page source needs context the component does not show. */}
+{/* Same 30 days as the chart and table below, so the three can be compared. */}
+
+## Daily average
+
+<Metric
+  label="Average per day"
+  query={`
+  SELECT
+    -- Name columns for what they hold: average_per_day, not a or val.
+    -- Days with no events are left out, not counted as zero.
+    sum(value) / count(DISTINCT event_date) AS average_per_day
+  FROM (${recentEvents})
+  `}
+/>
+
+{/* Put one SQL clause per line and indent continuations, so each query reads top to bottom. */}
+
+## Running total
+
+<LineChart
+  x="day"
+  y="total"
+  query={`
+  SELECT
+    event_date AS day,
+    sum(sum(value)) OVER (ORDER BY event_date) AS total
+  FROM (${recentEvents})
+  GROUP BY event_date
+  ORDER BY event_date
+  `}
+/>
+
+{/* Do not comment what the code already says, or what the component docs already cover. */}
+
+## Top 10 days
+
+<Table
+  query={`
+  SELECT event_date, value
+  FROM (${recentEvents})
+  ORDER BY value DESC
+  LIMIT 10
+  `}
+/>

@@ -21,7 +21,7 @@ const indent = (text: string, by = "  ") =>
 // A list item; lines after the first are indented under it.
 const item = (text: string) => `- ${text.replaceAll("\n", "\n  ")}`;
 
-function errorLines(error: RenderError, stacks: boolean): string {
+export function errorLines(error: RenderError, stacks: boolean): string {
   const head = item(`${error.part ? `${error.part}: ` : ""}${error.message}`);
   if (!stacks) return head;
   const trace = [error.stack, error.componentStack?.replace(/^\n/, "")]

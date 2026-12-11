@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { describeComponent, searchComponents } from "./component-docs";
+import { describeComponents, searchComponents } from "./component-docs";
 
 test("search without a query lists components and controls", () => {
   const kinds = new Set(searchComponents().map((c) => c.kind));
@@ -13,16 +13,24 @@ test("search matches names regardless of case", () => {
   expect(searchComponents("no-such-component-xyz")).toEqual([]);
 });
 
-test("a control is described with its props and usage", () => {
-  const slider = describeComponent("Slider");
-  expect(slider.kind).toBe("control");
-  expect(Object.keys(slider.props)).toEqual(
-    expect.arrayContaining(["min", "max"]),
+test("each named component is described, in order", () => {
+  expect(describeComponents(["Slider", "BarChart"]).map((d) => d.name)).toEqual(
+    ["Slider", "BarChart"],
   );
-  expect(slider.usage).toBeDefined();
-  expect(describeComponent("BarChart").usage).toBeUndefined();
 });
 
-test("an unknown name throws, suggesting near names", () => {
-  expect(() => describeComponent("Bar")).toThrow(/BarChart/);
+test("a control is described with its props and usage", () => {
+  const [slider, bar] = describeComponents(["Slider", "BarChart"]);
+  expect(slider!.kind).toBe("control");
+  expect(Object.keys(slider!.props)).toEqual(
+    expect.arrayContaining(["min", "max"]),
+  );
+  expect(slider!.usage).toBeDefined();
+  expect(bar!.usage).toBeUndefined();
+});
+
+test("unknown names throw together, suggesting near names", () => {
+  expect(() => describeComponents(["Bar", "Slider", "Pie"])).toThrow(
+    /no component Bar; did you mean BarChart.*\n.*no component Pie; did you mean PieChart/,
+  );
 });

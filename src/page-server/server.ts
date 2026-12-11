@@ -1,4 +1,5 @@
 import { chmodSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { Auth, TOKEN_PARAM } from "../auth/auth";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "../data/routes";
@@ -140,6 +141,12 @@ export async function runPageServer(
     }
   };
 
+  const getPage = async (key: string, res: ServerResponse) => {
+    const page = site.page(key);
+    if (!page) return send(res, 404, `no page ${key}`);
+    send(res, 200, await readFile(page.file, "utf8"));
+  };
+
   const checkPage = async (key: string, url: URL, res: ServerResponse) => {
     const page = site.page(key);
     if (!page) return send(res, 404, `no page ${key}`);
@@ -159,8 +166,9 @@ export async function runPageServer(
     req: IncomingMessage,
     res: ServerResponse,
   ) => {
+    if (req.method === "GET") return getPage(key, res);
     if (req.method === "PUT") return setPage(key, req, res);
-    if (req.method !== "DELETE") return send(res, 405, "PUT or DELETE");
+    if (req.method !== "DELETE") return send(res, 405, "GET, PUT or DELETE");
     try {
       site.remove(key);
       send(res, 200, `removed ${key}`);
