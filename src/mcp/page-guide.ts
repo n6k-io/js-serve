@@ -9,7 +9,8 @@ const EXAMPLE = readFileSync(
 );
 
 const HEADINGS: Record<string, string> = {
-  control: "Control components (::Name[var]{...})",
+  control:
+    "Control components: interactive inputs that set a variable for queries (::Name[var]{...})",
 };
 
 function lists(): string {

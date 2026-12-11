@@ -15,9 +15,11 @@ test("the guide groups components under their category", () => {
   expect(section("Display components")).toContain("- Metric:");
   expect(section("Tool components")).toContain("- Explore:");
   expect(section("Layout components")).toContain("- Columns:");
-  expect(section("Control components (::Name[var]{...})")).toContain(
-    "- Select:",
-  );
+  expect(
+    section(
+      "Control components: interactive inputs that set a variable for queries (::Name[var]{...})",
+    ),
+  ).toContain("- Select:");
 });
 
 test("the guide's example uses a markdown heading, not <Title>", () => {

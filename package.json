@@ -20,6 +20,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "cli": "bun ./src/cli.ts",
     "build": "bun --bun tsdown && bun scripts/vite-build.ts",
     "prepack": "bun run build",
     "restart": "bun run build && bun src/cli.ts mcp server restart",

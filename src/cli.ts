@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import { registerConfig } from "./commands/config";
 import { registerLogout } from "./commands/logout";
 import { registerMcp } from "./commands/mcp";
 import { UsageError, type Context } from "./commands/options";
@@ -22,6 +23,7 @@ registerPages(program, ctx);
 registerMcp(program, ctx);
 registerLogout(program, ctx);
 registerSystemCheck(program, ctx);
+registerConfig(program, ctx);
 
 try {
   await program.parseAsync();
