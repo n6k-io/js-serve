@@ -1,4 +1,4 @@
-import { PANEL_FLAG } from "../mcp/app/panel-flag";
+import { panelHost } from "../mcp/app/panel-host";
 import { TOKEN_HEADER } from "../request";
 
 // In the MCP panel the page runs on the host's origin: n6k-serve's routes must
@@ -8,6 +8,6 @@ export function serverUrl(path: string): string {
 }
 
 export function viewHeaders(): Record<string, string> {
-  const key: unknown = Reflect.get(globalThis, PANEL_FLAG);
-  return typeof key === "string" ? { [TOKEN_HEADER]: key } : {};
+  const token = panelHost()?.token;
+  return token ? { [TOKEN_HEADER]: token } : {};
 }

@@ -57,7 +57,8 @@ export function registerPanel(mcp: McpServer, pages: PageServerClient) {
     mcp,
     "show_page",
     {
-      description: "Show a page added with set_page in the side panel again.",
+      description:
+        "Show a page in the side panel. Not needed after set_page or update_page if the page is already shown: it refreshes itself.",
       inputSchema: z.object({ page: z.string() }),
       _meta: PANEL_META,
     },

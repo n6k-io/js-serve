@@ -27,7 +27,13 @@ export function Chrome({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Status />
-          <Menu source={source} file={file} view={view} onView={setView} />
+          <Menu
+            title={title}
+            source={source}
+            file={file}
+            view={view}
+            onView={setView}
+          />
         </div>
       </header>
       {view === "source" ? <SourceView url={source} /> : children}

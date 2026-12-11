@@ -16,7 +16,7 @@ const program = new Command("n6k-serve")
   .description(pkg.description)
   .version(pkg.version);
 
-registerPage(program);
+registerPage(program, ctx);
 registerPages(program, ctx);
 registerMcp(program, ctx);
 registerLogout(program, ctx);

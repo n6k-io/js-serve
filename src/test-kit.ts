@@ -4,6 +4,7 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { pino } from "pino";
 import { createMcp } from "./mcp/mcp";
 import type { PageServerClient } from "./page-server/client";
+import { PagesError } from "./page-server/pages";
 
 export const MCP_APPS = {
   extensions: {
@@ -60,18 +61,23 @@ export const FAKE_BASE = "http://127.0.0.1:4321/";
 export function fakePages(
   overrides: Partial<Record<keyof PageServerClient, unknown>> = {},
 ): PageServerClient {
-  const stored = new Set<string>();
+  const stored = new Map<string, string>();
   const fake = {
     baseUrl: async () => FAKE_BASE,
     pageToken: (page: string) => `tok-${page}`,
     listPages: async () =>
-      [...stored].map((page) => ({
+      [...stored.keys()].map((page) => ({
         page,
         title: page,
         url: `${FAKE_BASE}${page}/`,
       })),
-    setPage: async (page: string) => {
-      stored.add(page);
+    getPage: async (page: string) => {
+      const mdx = stored.get(page);
+      if (mdx === undefined) throw new PagesError(`no page ${page}`);
+      return mdx;
+    },
+    setPage: async (page: string, mdx: string) => {
+      stored.set(page, mdx);
       return {
         url: `${FAKE_BASE}${page}/?token=tok-${page}`,
         check: {
