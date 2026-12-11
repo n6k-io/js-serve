@@ -5,6 +5,7 @@ import { registerMcp } from "./commands/mcp";
 import { UsageError, type Context } from "./commands/options";
 import { registerPage } from "./commands/page";
 import { registerPages } from "./commands/pages";
+import { registerSystemCheck } from "./commands/system-check";
 import pkg from "../package.json";
 
 const ctx: Context = {
@@ -20,6 +21,7 @@ registerPage(program, ctx);
 registerPages(program, ctx);
 registerMcp(program, ctx);
 registerLogout(program, ctx);
+registerSystemCheck(program, ctx);
 
 try {
   await program.parseAsync();

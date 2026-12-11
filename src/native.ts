@@ -8,10 +8,10 @@ export type Native = {
   extension: string;
 };
 
-const REPO =
+export const REPO =
   process.env.N6K_EXTENSION_REPO ??
   "https://storage.googleapis.com/n6k-duckdb-release";
-const VERSION = pkg.n6kClient;
+export const VERSION = pkg.n6kClient;
 
 async function install(): Promise<Native> {
   const { toWasmShape } =
