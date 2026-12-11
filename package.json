@@ -50,6 +50,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "commander": "^15.1.0",
     "esbuild": "^0.28.2",
+    "find-process": "^2.1.1",
     "lucide-react": "^1.24.0",
     "nanoid": "^6.0.2",
     "pino": "^10.4.0",

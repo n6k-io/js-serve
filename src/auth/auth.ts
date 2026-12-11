@@ -59,7 +59,8 @@ export class Auth {
       chmodSync(file, 0o600);
     }
     const mode = statSync(file).mode & 0o777;
-    if ((mode & 0o077) !== 0)
+    // Windows chmod sets only the read-only bit; mode is not an access check there.
+    if (process.platform !== "win32" && (mode & 0o077) !== 0)
       throw new Error(
         `${file} can be read by other users (mode ${mode.toString(8)}); chmod 600 it`,
       );
