@@ -6,6 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { ANY_PAGE, Auth, TOKEN_PARAM } from "./auth";
 import { fakeRes } from "../test-kit";
 
+const unixTest = test.skipIf(process.platform === "win32");
 const dirs: string[] = [];
 afterEach(() => {
   for (const dir of dirs.splice(0))
@@ -22,7 +23,7 @@ const request = (headers: Record<string, string>) =>
   ({ headers }) as unknown as IncomingMessage;
 const URL_ = new URL("http://127.0.0.1/");
 
-test("the secret is created readable by the user alone and reused", () => {
+unixTest("the secret is created readable by the user alone and reused", () => {
   const file = tempFile();
   const first = Auth.load(file);
   expect(statSync(file).mode & 0o777).toBe(0o600);
@@ -30,7 +31,7 @@ test("the secret is created readable by the user alone and reused", () => {
   expect(Auth.load(file).root).toBe(first.root);
 });
 
-test("a secret other users can read is refused", () => {
+unixTest("a secret other users can read is refused", () => {
   const file = tempFile();
   Auth.load(file);
   chmodSync(file, 0o644);
