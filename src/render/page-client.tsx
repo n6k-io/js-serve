@@ -7,7 +7,7 @@ import {
   type Root as ReactRoot,
 } from "react-dom/client";
 import { hydrate, type DehydratedState } from "@tanstack/react-query";
-import Root from "./root";
+import Root, { pageDuckDB } from "./root";
 import { PanelMessage } from "./panel-message";
 import { panelHost } from "../mcp/app/panel-host";
 import { ReloadContext } from "./reload-context";
@@ -206,6 +206,11 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
   const css = document.querySelector(SSR_STYLE) ? undefined : applyCss(key);
   let data = embedded<PageJson>(PAGE_ID) ?? (await fetchPage(key));
   await css;
+  const container = document.querySelector("#root");
+  if (!container) throw new Error("n6k: no #root");
+  const hydrating = !panel && container.hasChildNodes();
+  const db = hydrating ? pageDuckDB(key, data.sources) : undefined;
+  await db?.open();
   let version = 0;
   const reloadFromMenu = panel
     ? async () => {
@@ -222,14 +227,13 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
           page={key}
           sources={page.sources}
           client={client}
+          db={db}
         >
           <PageView data={page} Layout={Layout} />
         </Root>
       </ReloadContext>
     </PageBoundary>
   );
-  const container = document.querySelector("#root");
-  if (!container) throw new Error("n6k: no #root");
   const stop = new AbortController();
   let root: ReactRoot;
   await new Promise<void>((committed) => {
@@ -238,7 +242,7 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
       root = panelMount?.root ?? createRoot(container);
       panelMount = { root, stop };
       root.render(tree(data, committed));
-    } else if (container.hasChildNodes()) {
+    } else if (hydrating) {
       root = hydrateRoot(container, tree(data, committed), {
         onRecoverableError,
       });
