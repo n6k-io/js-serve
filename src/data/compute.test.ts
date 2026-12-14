@@ -12,6 +12,8 @@ import { startServer } from "../http/server";
 import { openDuckDB } from "./duckdb";
 import { FrameReader, N6K_FRAME, frame } from "./stream-frame";
 
+const unixTest = test.skipIf(process.platform === "win32");
+
 const HELLO = 11;
 const HELLO_ACK = 12;
 
@@ -20,6 +22,7 @@ let compute: Compute;
 
 beforeAll(async () => {
   dir = mkdtempSync(path.join(os.tmpdir(), "n6k-compute-"));
+  if (process.platform === "win32") return;
   const { extension } = await loadNative();
   compute = await openCompute(
     extension,
@@ -53,7 +56,7 @@ async function hello(socket: string): Promise<Record<string, unknown>> {
   }
 }
 
-test("serves scratch on its socket", async () => {
+unixTest("serves scratch on its socket", async () => {
   expect(await hello(compute.socket)).toMatchObject({ t: HELLO_ACK });
 });
 
@@ -68,60 +71,63 @@ test("another DuckDB's queries run while compute serves", async () => {
   }
 });
 
-test("the page server's compute answers a HELLO over its WebSocket, opened once", async () => {
-  const lazy = lazyCompute(path.join(dir, "lazy.sock"));
-  const page = {
-    key: "p",
-    title: "p",
-    file: "/nonexistent/p.mdx",
-    layout: DEFAULT_LAYOUT,
-    layoutProps: { page: "p", source: "" },
-    dataSources: () => ({ data: {}, tokens: {} }),
-  };
-  const server = await startServer(
-    {
-      resolve: () => {},
-      page: (key) => (key === "p" ? page : undefined),
-      list: () => ["p"],
-    },
-    {
-      hostname: "127.0.0.1",
-      port: 0,
-      origins: [],
-      auth: TEST_AUTH,
-      ssr: false,
-      compute: lazy,
-    },
-  );
-  try {
-    const ask = async () => {
-      const ws = new WebSocket(
-        `${server.url.replace("http", "ws")}_n6k/compute/p/ws`,
-      );
-      ws.binaryType = "arraybuffer";
-      const reply = new Promise<Record<string, unknown>>((resolve) =>
-        ws.addEventListener("message", (e) =>
-          resolve(decode(new Uint8Array(e.data)) as Record<string, unknown>),
-        ),
-      );
-      await new Promise((r) => ws.addEventListener("open", r));
-      ws.send(
-        encode({
-          t: HELLO,
-          token: TEST_AUTH.pageToken("p"),
-          protocol_version: 13,
-        }),
-      );
-      try {
-        return await reply;
-      } finally {
-        ws.close();
-      }
+unixTest(
+  "the page server's compute answers a HELLO over its WebSocket, opened once",
+  async () => {
+    const lazy = lazyCompute(path.join(dir, "lazy.sock"));
+    const page = {
+      key: "p",
+      title: "p",
+      file: "/nonexistent/p.mdx",
+      layout: DEFAULT_LAYOUT,
+      layoutProps: { page: "p", source: "" },
+      dataSources: () => ({ data: {}, tokens: {} }),
     };
-    expect(await ask()).toMatchObject({ t: HELLO_ACK });
-    expect(await ask()).toMatchObject({ t: HELLO_ACK });
-    expect(await lazy.socket()).toBe(path.join(dir, "lazy.sock"));
-  } finally {
-    await server.stop();
-  }
-});
+    const server = await startServer(
+      {
+        resolve: () => {},
+        page: (key) => (key === "p" ? page : undefined),
+        list: () => ["p"],
+      },
+      {
+        hostname: "127.0.0.1",
+        port: 0,
+        origins: [],
+        auth: TEST_AUTH,
+        ssr: false,
+        compute: lazy,
+      },
+    );
+    try {
+      const ask = async () => {
+        const ws = new WebSocket(
+          `${server.url.replace("http", "ws")}_n6k/compute/p/ws`,
+        );
+        ws.binaryType = "arraybuffer";
+        const reply = new Promise<Record<string, unknown>>((resolve) =>
+          ws.addEventListener("message", (e) =>
+            resolve(decode(new Uint8Array(e.data)) as Record<string, unknown>),
+          ),
+        );
+        await new Promise((r) => ws.addEventListener("open", r));
+        ws.send(
+          encode({
+            t: HELLO,
+            token: TEST_AUTH.pageToken("p"),
+            protocol_version: 13,
+          }),
+        );
+        try {
+          return await reply;
+        } finally {
+          ws.close();
+        }
+      };
+      expect(await ask()).toMatchObject({ t: HELLO_ACK });
+      expect(await ask()).toMatchObject({ t: HELLO_ACK });
+      expect(await lazy.socket()).toBe(path.join(dir, "lazy.sock"));
+    } finally {
+      await server.stop();
+    }
+  },
+);
