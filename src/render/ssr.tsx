@@ -148,7 +148,7 @@ async function renderPage(
   const stream = await renderToReadableStream(
     <RootView
       page={page.key}
-      aliases={parsed.data.aliases}
+      aliases={parsed.data.sources.map((s) => s.alias)}
       client={client}
       server={engine ?? { connect: pending }}
       search={search}

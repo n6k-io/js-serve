@@ -7,8 +7,11 @@ export type PageJson = {
   key: string;
   mdx: Omit<N6kMdxPageProps, "components" | "modules" | "baseUrl">;
   layoutProps: LayoutProps;
-  aliases: string[];
+  sources: Source[];
 };
+
+// A data source as openBrowserOrComputeDuckDB takes it: `url` in n6k(s):// form.
+export type Source = { alias: string; url: string; catalog: string };
 
 export type Layout = ComponentType<LayoutProps & { children: ReactNode }>;
 

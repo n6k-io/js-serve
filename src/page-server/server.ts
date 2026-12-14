@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "../data/routes";
 import { DataCore, sessionData } from "../data/core";
 import { DataSession } from "../data/session";
+import { computeSocket, lazyCompute } from "../data/compute";
 import { DEFAULT_LAYOUT } from "../paths";
 import { pageData } from "../render/page-data";
 import { PageStore } from "./store";
@@ -260,6 +261,8 @@ export async function runPageServer(
   const server = await startServer(site, {
     ...options,
     auth,
+    compute: lazyCompute(computeSocket()),
+    accessToken: (url) => tokens.expiringToken(url),
     ...(options.serveControl && { control }),
     data: sessionData(session),
     signIn: (url) => logins.status(url),

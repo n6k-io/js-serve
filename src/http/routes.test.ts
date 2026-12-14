@@ -227,6 +227,7 @@ const ROUTES: [string, RequestInit, number][] = [
   ["_n6k/login/a?page=p", {}, 303],
   ["_n6k/logout", { method: "POST" }, 200],
   ["_n6k/panel-log", { method: "POST", body: "{}" }, 200],
+  ["_n6k/access-token/p/a", {}, 404],
 ];
 
 const status = (route: string, init: RequestInit) =>
@@ -261,6 +262,14 @@ test("a page token opens only its own page", async () => {
     "_n6k/status/p",
     403,
   ]);
+});
+
+test("a page's document is cross-origin isolated, so its DuckDB can run in the browser", async () => {
+  const res = await fetch(server.url, { headers: ROOT });
+  await res.body?.cancel();
+  expect(res.status).toBe(200);
+  expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+  expect(res.headers.get("cross-origin-embedder-policy")).toBe("require-corp");
 });
 
 test("a page's event stream carries a reload of that page", async () => {

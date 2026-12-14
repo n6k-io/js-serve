@@ -1,3 +1,4 @@
+import type { DuckDBConnection } from "@duckdb/node-api";
 import pkg from "../package.json";
 import { openInstance, sql } from "./data/duckdb";
 import { messageOf } from "./errors";
@@ -13,38 +14,72 @@ export const REPO =
   "https://storage.googleapis.com/n6k-duckdb-release";
 export const VERSION = pkg.n6kClient;
 
-async function install(): Promise<Native> {
-  const { toWasmShape } =
-    await import("@n6k.io/db/native-wasm-adapter/adapter");
-  const instance = await openInstance();
-  const conn = await instance.connect();
+// INSTALL keeps a cached extension even when its version differs, so a mismatch is forced.
+async function installExtension(
+  conn: DuckDBConnection,
+  name: string,
+): Promise<string> {
   const installed = async () => {
     const reader = await conn.runAndReadAll(
-      "SELECT install_path, extension_version FROM duckdb_extensions() WHERE extension_name = 'n6k_client'",
+      `SELECT install_path, extension_version FROM duckdb_extensions() WHERE extension_name = ${sql(name)}`,
     );
     return reader.getRowObjectsJS()[0];
   };
+  const from = `FROM ${sql(REPO)} VERSION ${sql(VERSION)}`;
+  await conn.run(`INSTALL ${name} ${from}`);
+  let row = await installed();
+  if (row?.extension_version !== VERSION) {
+    await conn.run(`FORCE INSTALL ${name} ${from}`);
+    row = await installed();
+  }
+  const extension = row?.install_path;
+  if (
+    row?.extension_version !== VERSION ||
+    typeof extension !== "string" ||
+    extension === ""
+  )
+    throw new Error(`${name} ${VERSION} not installed from ${REPO}`);
+  return extension;
+}
+
+async function withConn<T>(
+  work: (conn: DuckDBConnection) => Promise<T>,
+): Promise<T> {
+  const instance = await openInstance();
+  const conn = await instance.connect();
   try {
-    const from = `FROM ${sql(REPO)} VERSION ${sql(VERSION)}`;
-    await conn.run(`INSTALL n6k_client ${from}`);
-    let row = await installed();
-    // INSTALL keeps a cached n6k_client even when its version differs.
-    if (row?.extension_version !== VERSION) {
-      await conn.run(`FORCE INSTALL n6k_client ${from}`);
-      row = await installed();
-    }
-    const extension = row?.install_path;
-    if (
-      row?.extension_version !== VERSION ||
-      typeof extension !== "string" ||
-      extension === ""
-    )
-      throw new Error(`n6k_client ${VERSION} not installed from ${REPO}`);
-    return { toWasmShape, extension };
+    return await work(conn);
   } finally {
     conn.disconnectSync();
     instance.closeSync();
   }
+}
+
+async function install(): Promise<Native> {
+  const { toWasmShape } =
+    await import("@n6k.io/db/native-wasm-adapter/adapter");
+  const extension = await withConn((conn) =>
+    installExtension(conn, "n6k_client"),
+  );
+  return { toWasmShape, extension };
+}
+
+const SERVER_PLATFORMS = ["osx_arm64", "linux_amd64", "linux_arm64"];
+
+export function platformError(platform: string): string | undefined {
+  if (SERVER_PLATFORMS.includes(platform)) return undefined;
+  return `n6k_server is not published for ${platform}; it is for ${SERVER_PLATFORMS.join(", ")}`;
+}
+
+async function installServer(): Promise<string> {
+  return withConn(async (conn) => {
+    const reader = await conn.runAndReadAll("PRAGMA platform");
+    const refused = platformError(
+      String(reader.getRowObjectsJS()[0]?.platform),
+    );
+    if (refused) throw new Error(refused);
+    return installExtension(conn, "n6k_server");
+  });
 }
 
 let installed: Promise<Native> | undefined;
@@ -56,6 +91,17 @@ export function loadNative(): Promise<Native> {
     throw err;
   });
   return installed;
+}
+
+let server: Promise<string> | undefined;
+
+// The n6k_server extension's path, installed once per process; a failure is tried again on the next call.
+export function loadServer(): Promise<string> {
+  server ??= installServer().catch((err: unknown) => {
+    server = undefined;
+    throw err;
+  });
+  return server;
 }
 
 // For DataCore: why native DuckDB is unavailable, in place of throwing.

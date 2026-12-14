@@ -51,7 +51,7 @@ export async function bounded<T>(
 }
 
 // The default database, in memory under this name so that `memory`, the usual n6kd catalog, is free as an alias.
-const SCRATCH = "scratch";
+export const SCRATCH = "scratch";
 export const RESERVED = new Set([SCRATCH, "system", "temp"]);
 
 export const ON_TEXT = "n6k_serve_on_text";
@@ -91,18 +91,7 @@ export async function openDuckDB(
     rmSync(secrets, { recursive: true, force: true });
   };
   try {
-    // n6k_client loads httpfs for its HTTP calls; LOCKDOWN stops autoloading.
-    for (const statement of [
-      "INSTALL httpfs",
-      "LOAD httpfs",
-      `LOAD ${sql(extension)}`,
-      `ATTACH ':memory:' AS ${SCRATCH}`,
-      `USE ${SCRATCH}`,
-      "DETACH memory",
-      // The secret manager reads the local filesystem once, on first use; the lockdown disables it.
-      "SELECT count(*) FROM duckdb_secrets()",
-    ])
-      await conn.run(statement);
+    await setUp(conn, [extension]);
     for (const [name, onText] of [
       [ON_TEXT, true],
       [ON_CLOSE, false],
@@ -129,12 +118,34 @@ export async function openDuckDB(
           },
         }),
       );
-    for (const statement of LOCKDOWN) await conn.run(statement);
+    await lockDown(conn);
   } catch (err) {
     dispose();
     throw err;
   }
   return { connect: () => instance.connect(), pool, conn, sender, dispose };
+}
+
+// n6k_client loads httpfs for its HTTP calls; lockDown stops autoloading.
+export async function setUp(
+  conn: DuckDBConnection,
+  extensions: string[],
+): Promise<void> {
+  for (const statement of [
+    "INSTALL httpfs",
+    "LOAD httpfs",
+    ...extensions.map((e) => `LOAD ${sql(e)}`),
+    `ATTACH ':memory:' AS ${SCRATCH}`,
+    `USE ${SCRATCH}`,
+    "DETACH memory",
+    // The secret manager reads the local filesystem once, on first use; the lockdown disables it.
+    "SELECT count(*) FROM duckdb_secrets()",
+  ])
+    await conn.run(statement);
+}
+
+export async function lockDown(conn: DuckDBConnection): Promise<void> {
+  for (const statement of LOCKDOWN) await conn.run(statement);
 }
 
 // Pages send any SQL here. No local files, HTTP/S3/GCS/R2/Hugging Face, extension

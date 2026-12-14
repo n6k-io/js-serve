@@ -195,7 +195,7 @@ let panelMount: { root: ReactRoot; stop: AbortController } | undefined;
 
 // Renders the page from the server render's embedded data, or fetches it
 // (the MCP panel has no server render), and resolves once it is committed. A
-// save re-renders in place; when the page's aliases changed the browser
+// save re-renders in place; when the page's sources changed the browser
 // reloads the document and the panel remounts Root.
 export async function mount(key: string, Layout: Layout): Promise<void> {
   const panel = panelHost() !== undefined;
@@ -217,10 +217,10 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
     <PageBoundary version={version} onCommit={onCommit}>
       <ReloadContext value={reloadFromMenu}>
         <Root
-          // Root opens its data connections for the aliases it starts with.
-          key={[key, ...page.aliases].join("\n")}
+          // Root opens its data connections for the sources it starts with.
+          key={[key, JSON.stringify(page.sources)].join("\n")}
           page={key}
-          aliases={page.aliases}
+          aliases={page.sources.map((s) => s.alias)}
           client={client}
         >
           <PageView data={page} Layout={Layout} />
@@ -250,7 +250,7 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
   const reload = async () => {
     const [next] = await Promise.all([fetchPage(key), applyCss(key)]);
     if (stop.signal.aborted) return;
-    if (next.aliases.join("\n") !== data.aliases.join("\n")) {
+    if (JSON.stringify(next.sources) !== JSON.stringify(data.sources)) {
       if (!panel) return location.reload();
       client = newQueryClient();
     }

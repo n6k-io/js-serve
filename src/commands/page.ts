@@ -7,6 +7,7 @@ import { DataArgError, resolveData, type DataSource } from "../data/args";
 import { DataCore, sessionData, sourcesConfig } from "../data/core";
 import { sourceUrl } from "../http/files-route";
 import { LoginTokens } from "../auth/login-tokens";
+import { computeSocket, lazyCompute } from "../data/compute";
 import { OidcLogins } from "../auth/oidc";
 import { offersSignIn } from "../auth/oidc-grants";
 import { BARE_LAYOUT, DEFAULT_LAYOUT, SRC_DIR } from "../paths";
@@ -184,6 +185,8 @@ async function servePage(
   const server = await startServer(site, {
     ...options,
     auth,
+    compute: lazyCompute(computeSocket()),
+    accessToken: (url) => tokens.expiringToken(url),
     data: sessionData(core),
     signIn: (url) => logins.status(url),
     logout: () => logins.logout(),

@@ -1,8 +1,17 @@
 import path from "node:path";
 import { readFile } from "node:fs/promises";
 import { parseN6kMdx } from "@n6k.io/build/pipeline";
-import type { PageJson } from "./page-view";
-import type { PageSource } from "./vite-plugin";
+import { extensionUrl } from "../data/n6k-url";
+import type { PageJson, Source } from "./page-view";
+import type { DataSources, PageSource } from "./vite-plugin";
+
+function pageSources({ data, catalogs }: DataSources): Source[] {
+  return Object.entries(data).map(([alias, url]) => ({
+    alias,
+    url: extensionUrl(url),
+    catalog: catalogs?.[alias] ?? alias,
+  }));
+}
 
 // The page as the renderer reads it, parsed from its file on every call, and that value as JSON.
 export async function pageData(
@@ -16,7 +25,7 @@ export async function pageData(
     key: page.key,
     mdx: { slug, mdast, body, state, stateKeys },
     layoutProps: page.layoutProps,
-    aliases: Object.keys(page.dataSources().data),
+    sources: pageSources(page.dataSources()),
   });
   const data: PageJson = JSON.parse(json);
   return { data, json };

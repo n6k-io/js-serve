@@ -37,7 +37,9 @@ import type { SsrLoader } from "../render/ssr-modules";
 import { serveQuery } from "../data/query-route";
 import { QUERY_PREFIX } from "../data/query-wire";
 import { NO_DATA, type ServerData } from "../data/server-data";
+import { serveAccessToken, type AccessToken } from "./access-token-route";
 import {
+  ACCESS_TOKEN_PREFIX,
   CSS_PREFIX,
   EVENTS_PREFIX,
   PANEL_LOG_PATH,
@@ -86,6 +88,10 @@ export type ServeOptions = {
   config?: string;
   // The page server's .mdx pages; the default is mcpPagesDir().
   pagesDir?: string;
+  // A page's browser fetches access tokens for its sources here; no route without it.
+  accessToken?: AccessToken;
+  // The compute DuckDB's Unix socket, opened on first use and disposed on stop; no compute route without it.
+  compute?: { socket: () => Promise<string>; dispose: () => void };
   // Runs before every other route; true when it answered the request.
   control?: (
     req: IncomingMessage,
@@ -183,6 +189,11 @@ export function routeHandler(
     [CSS_PREFIX, (res, key, refused) => serveCss(site, res, key, refused)],
     [START_PREFIX, (res, key) => serveStart(site, render, res, key)],
     [
+      ACCESS_TOKEN_PREFIX,
+      (res, key, refused) =>
+        serveAccessToken(site, options.accessToken, res, key, refused),
+    ],
+    [
       SOURCE_PREFIX,
       (res, key, refused) => serveSource(site, res, key, refused),
     ],
@@ -252,6 +263,7 @@ export async function startServer(
       events.close();
       data.stop();
       await listening.close();
+      options.compute?.dispose();
     },
   };
 }

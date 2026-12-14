@@ -20,6 +20,8 @@ test.each([
   "servers:\n  a b:\n    url: ws://h/ws\n",
   "servers:\n  gw: {}\n",
   "aliases:\n  db:\n    server: gw\n    catalog: c\n",
+  "servers:\n  gw:\n    url: ws://h/ws?x=1\n",
+  "servers:\n  gw:\n    url: n6k://h?x=1\n",
 ])("rejects %p", (text) => {
   expect(() => parseConfig(text, "f")).toThrow();
 });

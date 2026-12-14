@@ -7,7 +7,10 @@ const MARGIN_MS = 60_000;
 // A refresh of a stored login failed with an OidcError: refused, or an unusable reply.
 export class LoginRejected extends Error {}
 
-type Cached = { token: string; expiresAt: number };
+// A browser may hold an access token, never an API key.
+export class ApiKeyLogin extends Error {}
+
+type Cached = { token: string; expiresAt: number; key?: true };
 
 // Access tokens from the logins `n6kd auth login` and sign-in store. Locked-down
 // DuckDBs get these as in-memory secrets and never read or write the store;
@@ -36,6 +39,16 @@ export class LoginTokens {
     return pending;
   }
 
+  // As token(), refusing an API key login with ApiKeyLogin.
+  async expiringToken(wsUrl: string): Promise<string | undefined> {
+    const token = await this.token(wsUrl);
+    if (this.cache.get(scopeOf(wsUrl))?.key)
+      throw new ApiKeyLogin(
+        `the login for ${scopeOf(wsUrl)} is an API key, which is not given to a browser`,
+      );
+    return token;
+  }
+
   // The next token() reads the store again.
   forget(wsUrl: string): void {
     this.cache.delete(scopeOf(wsUrl));
@@ -51,6 +64,7 @@ export class LoginTokens {
       this.cache.set(scope, {
         token: login.token,
         expiresAt: Number.POSITIVE_INFINITY,
+        key: true,
       });
       return login.token;
     }
