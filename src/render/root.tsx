@@ -47,19 +47,19 @@ function usePageStatus(page: string, version: number): PageStatus | undefined {
   return status;
 }
 
-type PageDuckDB = {
-  open: () => Promise<OpenedDuckDB>;
+export type PageDuckDB = {
+  // Resolves to the error rather than rejecting.
+  open: () => Promise<OpenedDuckDB | Error>;
+  // Set once open settles.
+  opened: () => OpenedDuckDB | Error | undefined;
   connect: Connect;
   dispose: () => void;
 };
 
 // Opened on first use, not during a server render; a dispose lets the next use open it again.
-function pageDuckDB(
-  page: string,
-  sources: Source[],
-  onOpen: (opened: OpenedDuckDB | Error) => void,
-): PageDuckDB {
-  let opening: Promise<OpenedDuckDB> | undefined;
+export function pageDuckDB(page: string, sources: Source[]): PageDuckDB {
+  let opening: Promise<OpenedDuckDB | Error> | undefined;
+  let settled: OpenedDuckDB | Error | undefined;
   const open = () =>
     (opening ??= openPageDuckDB({
       page,
@@ -69,25 +69,25 @@ function pageDuckDB(
       token: panelHost()?.token,
       bundle: duckdbBundle,
     }).then(
-      (opened) => {
-        onOpen(opened);
-        return opened;
-      },
-      (err: unknown) => {
-        onOpen(err instanceof Error ? err : new Error(String(err)));
-        throw err;
-      },
+      (db) => (settled = db),
+      (err: unknown) =>
+        (settled = err instanceof Error ? err : new Error(String(err))),
     ));
   return {
     open,
-    connect: () => open().then((db) => db.connect()),
+    opened: () => settled,
+    connect: () =>
+      open().then((db) => {
+        if (db instanceof Error) throw db;
+        return db.connect();
+      }),
     dispose: () => {
-      const opened = opening;
+      const was = opening;
       opening = undefined;
-      void opened?.then(
-        (db) => db.dispose(),
-        () => {},
-      );
+      settled = undefined;
+      void was?.then((db) => {
+        if (!(db instanceof Error)) void db.dispose();
+      });
     },
   };
 }
@@ -100,21 +100,24 @@ export default function Root({
   client,
   server,
   search = null,
+  db: given,
 }: {
   children: ReactNode;
   page: string;
   sources: Source[];
   client?: QueryClient;
+  // Already opened, so the first render reads with its metadataFns: hydrating then finds the server render's reads.
+  db?: PageDuckDB;
   // Server render: the server's engine, read in process.
   // Catalog states come from metadataFns.catalogs; see serverN6k (@n6k.io/db) for how they match the client's read keys.
   server?: { connect: Connect; metadataFns?: MetadataFns };
   search?: string | null;
 }) {
-  const [opened, setOpened] = useState<OpenedDuckDB | Error>();
-  const [db] = useState(() => pageDuckDB(page, sources, setOpened));
+  const [db] = useState(() => given ?? pageDuckDB(page, sources));
+  const [opened, setOpened] = useState(db.opened);
   useEffect(() => {
     if (server) return;
-    db.open().catch(() => {});
+    void db.open().then(setOpened);
     return db.dispose;
   }, [db, server]);
   const [version, setVersion] = useState(0);
