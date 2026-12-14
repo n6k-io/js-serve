@@ -109,11 +109,12 @@ export async function systemCheck(): Promise<CheckResult> {
   try {
     lines.push(pass("server", await loadServer()));
   } catch (err) {
+    const p = await platform();
     lines.push(
       fail(
         "server",
         err,
-        `n6k_server ${VERSION} could not be installed from ${REPO}. Check network access to ${REPO}, or set N6K_EXTENSION_REPO to a repo that has one`,
+        `n6k_server ${VERSION} for ${p} could not be installed from ${REPO}. Check network access to ${REPO}, check that a ${p} build of ${VERSION} is published there, or set N6K_EXTENSION_REPO to a repo that has one`,
       ),
     );
     return result(false);

@@ -64,22 +64,8 @@ async function install(): Promise<Native> {
   return { toWasmShape, extension };
 }
 
-const SERVER_PLATFORMS = ["osx_arm64", "linux_amd64", "linux_arm64"];
-
-export function platformError(platform: string): string | undefined {
-  if (SERVER_PLATFORMS.includes(platform)) return undefined;
-  return `n6k_server is not published for ${platform}; it is for ${SERVER_PLATFORMS.join(", ")}`;
-}
-
 async function installServer(): Promise<string> {
-  return withConn(async (conn) => {
-    const reader = await conn.runAndReadAll("PRAGMA platform");
-    const refused = platformError(
-      String(reader.getRowObjectsJS()[0]?.platform),
-    );
-    if (refused) throw new Error(refused);
-    return installExtension(conn, "n6k_server");
-  });
+  return withConn((conn) => installExtension(conn, "n6k_server"));
 }
 
 let installed: Promise<Native> | undefined;

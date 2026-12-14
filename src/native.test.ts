@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import pkg from "../package.json";
 import { openInstance } from "./data/duckdb";
-import { loadNative, loadServer, platformError } from "./native";
+import { loadNative, loadServer } from "./native";
 
 test.each(["n6k_client", "n6k_server"])(
   "installs the %s version pinned in package.json",
@@ -23,10 +23,3 @@ test.each(["n6k_client", "n6k_server"])(
     }
   },
 );
-
-test("n6k_server is refused on a platform it is not published for", () => {
-  expect(platformError("osx_arm64")).toBeUndefined();
-  expect(platformError("linux_amd64")).toBeUndefined();
-  expect(platformError("linux_arm64")).toBeUndefined();
-  expect(platformError("windows_amd64")).toContain("windows_amd64");
-});

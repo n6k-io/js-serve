@@ -1,6 +1,6 @@
 {
   "name": "@n6k.io/serve",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "n6kClient": "v0.2.14",
   "private": false,
   "description": "Serve .mdx pages with live data from n6kd or pykit",
