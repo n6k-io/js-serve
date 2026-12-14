@@ -89,13 +89,14 @@ test("a component's render error names its part and carries its stacks", async (
   expect(error?.componentStack).toBeDefined();
 }, 60_000);
 
-test("page JSON lists the page's aliases, not their URLs", async () => {
+test("page JSON lists the page's sources as n6k urls", async () => {
   const page = await set("# d\n");
   const res = await get(PAGE_PREFIX + page.key);
   expect(res.status).toBe(200);
-  const text = await res.text();
-  expect((JSON.parse(text) as { aliases: string[] }).aliases).toEqual(["db"]);
-  expect(text).not.toContain("ws://127.0.0.1");
+  const json: unknown = await res.json();
+  expect(json).toMatchObject({
+    sources: [{ alias: "db", url: "n6k://127.0.0.1:1", catalog: "db" }],
+  });
 }, 60_000);
 
 test("files outside the served roots are not served", async () => {

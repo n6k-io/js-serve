@@ -2,6 +2,7 @@ import path from "node:path";
 import { build, type InlineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { bundleN6kDuckDB, n6kWasmExtensions } from "@n6k.io/build/vite";
 import {
   CLIENT_DIST,
   PANEL_DEV_HOST,
@@ -50,7 +51,7 @@ const shared: InlineConfig = {
   publicDir: false,
   logLevel: "warn",
   mode: "production",
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), bundleN6kDuckDB(), n6kWasmExtensions()],
   resolve: N6K_RESOLVE,
 };
 
@@ -70,7 +71,13 @@ await build({
 // Relative base: the MCP panel imports the client from another origin, so chunks resolve against the client's own URL.
 await build({
   ...shared,
-  plugins: [sharedReact(), react(), tailwindcss()],
+  plugins: [
+    sharedReact(),
+    react(),
+    tailwindcss(),
+    bundleN6kDuckDB(),
+    n6kWasmExtensions(),
+  ],
   base: "./",
   // HTML is served from page paths, not from its own place under CLIENT_PREFIX.
   experimental: {

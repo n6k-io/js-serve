@@ -40,6 +40,12 @@ export type PageRender = {
   start: (layout: string) => string;
 };
 
+// Cross-origin isolation, which the in-browser DuckDB needs; without it the page takes the compute path.
+const ISOLATED = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
 const scriptJson = (value: string) =>
   JSON.stringify(value).replaceAll("<", String.raw`\u003c`);
 
@@ -155,7 +161,7 @@ export async function serveSite(
     (options.ssr ?? true)
       ? await withServerRender(render.load, page, base, data)
       : base,
-    html,
+    { ...html, ...ISOLATED },
   );
   return true;
 }

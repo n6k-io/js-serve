@@ -18,6 +18,12 @@ export const PAGE_KEY_META = "n6k-page-key";
 // The page as data; gated like every route that carries the user's data.
 export const PAGE_PREFIX = "/_n6k/page/";
 
+// A page's compute-path WebSocket, COMPUTE_PREFIX<page>/ws; gated like PAGE_PREFIX, or by its HELLO token.
+export const COMPUTE_PREFIX = "/_n6k/compute/";
+
+// ACCESS_TOKEN_PREFIX<page>/<alias>: an access token for the alias's server; gated like PAGE_PREFIX.
+export const ACCESS_TOKEN_PREFIX = "/_n6k/access-token/";
+
 // A page's reload stream (text/event-stream); gated like PAGE_PREFIX.
 export const EVENTS_PREFIX = "/_n6k/events/";
 

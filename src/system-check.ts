@@ -1,7 +1,7 @@
 import path from "node:path";
 import { openDuckDB, openInstance, type Created } from "./data/duckdb";
 import { messageOf } from "./errors";
-import { loadNative, REPO, VERSION, type Native } from "./native";
+import { loadNative, loadServer, REPO, VERSION, type Native } from "./native";
 import {
   cacheDir,
   configDir,
@@ -105,5 +105,19 @@ export async function systemCheck(): Promise<CheckResult> {
     created.dispose();
   }
   lines.push(pass("query", "n6k_connections()"));
+
+  try {
+    lines.push(pass("server", await loadServer()));
+  } catch (err) {
+    const p = await platform();
+    lines.push(
+      fail(
+        "server",
+        err,
+        `n6k_server ${VERSION} for ${p} could not be installed from ${REPO}. Check network access to ${REPO}, check that a ${p} build of ${VERSION} is published there, or set N6K_EXTENSION_REPO to a repo that has one`,
+      ),
+    );
+    return result(false);
+  }
   return result(true);
 }

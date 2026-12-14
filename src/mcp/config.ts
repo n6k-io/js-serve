@@ -66,7 +66,10 @@ export function parseConfig(text: string, file: string): McpConfig {
         field(value, "url", `server ${name}`),
         `server ${name}`,
       );
-      extensionUrl(url);
+      if (extensionUrl(url).includes("?"))
+        throw new ConfigError(
+          `server ${name}: url ${url} must not have a query`,
+        );
       config.servers[name] = { url };
     }
     for (const [alias, value] of Object.entries(

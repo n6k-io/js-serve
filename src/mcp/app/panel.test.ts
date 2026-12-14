@@ -9,9 +9,10 @@ import {
   stopPageServer,
   tempHome,
   type Mcp,
+  pageDuckDB,
   tokenHeader,
 } from "../harness";
-import { QUERY_PREFIX, httpConnection } from "../../data/query-wire";
+import { ACCESS_TOKEN_PREFIX } from "../../request";
 import {
   FAKE_BASE as BASE,
   MCP_APPS,
@@ -173,7 +174,7 @@ beforeAll(async () => {
 afterAll(() => gateway?.kill());
 
 test.skipIf(!N6KD)(
-  "query endpoint runs a page's SQL on server data",
+  "a page's DuckDB reads server data on the compute path",
   async () => {
     const mcp = started();
     await mcp.init(MCP_APPS);
@@ -186,27 +187,25 @@ test.skipIf(!N6KD)(
     const { id } = setReply(set.text);
     const listed = await mcp.call("list_pages");
     const [{ url: page }] = JSON.parse(listed.text) as { url: string }[];
-    const url = new URL(`${QUERY_PREFIX}${id}`, page).href;
     const token = tokenHeader(page);
 
-    const cors = await fetch(url, {
-      method: "POST",
-      body: "SELECT 1 AS x",
+    const cors = await fetch(new URL(`${ACCESS_TOKEN_PREFIX}${id}/db`, page), {
       headers: { ...ORIGIN, ...token },
     });
     expect(cors.headers.get("access-control-allow-origin")).toBe("*");
 
-    const conn = httpConnection(url, token);
-    const result = await conn.query("SELECT * FROM db.big ORDER BY id");
-    expect(result.toArray()).toHaveLength(100_000);
-    await expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
+    const db = await pageDuckDB(id, page);
+    try {
+      expect(db.path).toBe("compute");
+      const conn = await db.connect();
+      const result = await conn.query("SELECT * FROM db.big ORDER BY id");
+      expect(result.toArray()).toHaveLength(100_000);
+      await expect(conn.query("SELECT * FROM db.nope")).rejects.toThrow();
+    } finally {
+      await db.dispose();
+    }
 
-    const other = await fetch(new URL(`${QUERY_PREFIX}nope`, page), {
-      method: "POST",
-      body: "SELECT 1",
-      headers: token,
-    });
-    expect(other.status).toBe(403);
+    await expect(pageDuckDB("nope", page)).rejects.toThrow("403");
   },
   120_000,
 );

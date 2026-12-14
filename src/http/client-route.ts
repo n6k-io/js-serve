@@ -13,6 +13,7 @@ const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".json": "application/json",
   ".css": "text/css; charset=utf-8",
+  ".wasm": "application/wasm",
 };
 
 // Built-client entry per client source path, as URLs under CLIENT_PREFIX.
@@ -58,15 +59,20 @@ export function rootCssPath(dev: boolean): string {
   return url;
 }
 
+// The n6k wasm extensions, where in-browser DuckDB's extension repository (the server's origin) puts them.
+const WASM_EXTENSION = /^\/v[\d.]+\/wasm_(mvp|eh|threads)\/[\w.-]+\.wasm$/;
+
 // Cached as immutable: entry and chunk names carry a content hash; manifest.json does not.
 export function serveClient(res: ServerResponse, pathname: string): boolean {
-  if (!pathname.startsWith(CLIENT_PREFIX)) return false;
   let name: string;
-  try {
-    name = decodeURIComponent(pathname.slice(CLIENT_PREFIX.length));
-  } catch {
-    return false;
-  }
+  if (WASM_EXTENSION.test(pathname)) name = pathname.slice(1);
+  else if (pathname.startsWith(CLIENT_PREFIX))
+    try {
+      name = decodeURIComponent(pathname.slice(CLIENT_PREFIX.length));
+    } catch {
+      return false;
+    }
+  else return false;
   const file = path.join(CLIENT_DIST, path.normalize(name));
   // The HTML is the server's to fill (site-route.ts), not served as is.
   if (!file.startsWith(CLIENT_DIST + path.sep) || file.endsWith(".html"))
@@ -75,6 +81,8 @@ export function serveClient(res: ServerResponse, pathname: string): boolean {
   res.writeHead(200, {
     "Content-Type": TYPES[path.extname(file)] ?? "application/octet-stream",
     "Cache-Control": "public, max-age=31536000, immutable",
+    // A cross-origin-isolated page may start a worker only from a script that sends this too.
+    "Cross-Origin-Embedder-Policy": "require-corp",
   });
   createReadStream(file).pipe(res);
   return true;

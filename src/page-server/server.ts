@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dataRoutes } from "../data/routes";
 import { DataCore, sessionData } from "../data/core";
 import { DataSession } from "../data/session";
+import { lazyCompute } from "../data/compute";
 import { DEFAULT_LAYOUT } from "../paths";
 import { pageData } from "../render/page-data";
 import { PageStore } from "./store";
@@ -16,12 +17,12 @@ import { LoginTokens } from "../auth/login-tokens";
 import { scopeOf } from "../auth/saved-logins";
 import { SavedLogins } from "../auth/saved-logins";
 import { CONTROL_PREFIX, CONTROL_PROTOCOL, PING_MS, readLock } from "./lock";
-import { readBody } from "../data/query-route";
 import { MAX_CHECK_MS } from "../render/report";
 import { CALLBACK_PATH } from "../auth/sign-in";
 import { SignInLinks } from "../auth/sign-in-links";
 import {
   invalidatePageCss,
+  readBody,
   send,
   startServer,
   type ServeOptions,
@@ -260,6 +261,8 @@ export async function runPageServer(
   const server = await startServer(site, {
     ...options,
     auth,
+    compute: lazyCompute(),
+    accessToken: (url) => tokens.expiringToken(url),
     ...(options.serveControl && { control }),
     data: sessionData(session),
     signIn: (url) => logins.status(url),

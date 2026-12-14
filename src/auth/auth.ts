@@ -165,10 +165,15 @@ export class Auth {
       url.searchParams.get(TOKEN_PARAM) ?? undefined,
     ];
     return given.some(
-      (token) =>
-        token !== undefined &&
-        (same(token, this.root) ||
-          (page !== undefined && this.pageTokenFor(token, page))),
+      (token) => token !== undefined && this.allowsToken(token, page),
+    );
+  }
+
+  // The root secret, or with `page` a page token valid there.
+  allowsToken(token: string, page?: string | typeof ANY_PAGE): boolean {
+    return (
+      same(token, this.root) ||
+      (page !== undefined && this.pageTokenFor(token, page))
     );
   }
 

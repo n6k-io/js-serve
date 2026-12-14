@@ -4,6 +4,7 @@ import { readClientEntries, serveClient } from "./client-route";
 import { messageOf } from "../errors";
 import type { PageEvents } from "./events-route";
 import { applyCors, hostAllowed } from "./guard";
+import { computeUpgrade } from "./compute-route";
 import {
   routeHandler,
   send,
@@ -61,6 +62,18 @@ export async function startHttpServer(
     const fallback = vite ? () => vite.middlewares(req, res, next) : notFound;
     handle(req, res, fallback).catch((err: unknown) => failed(res, err));
   });
+  if (options.compute) {
+    const upgrade = computeUpgrade(
+      site,
+      options.auth,
+      options.compute.socket,
+      options.log,
+    );
+    server.on("upgrade", (req, socket, head) => {
+      if (!hostAllowed(req.headers.host, options.hostname)) return;
+      upgrade(req, socket, head);
+    });
+  }
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.hostname, () => {

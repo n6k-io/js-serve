@@ -108,7 +108,12 @@ function spawnServer(options: ServeOptions): ReturnType<typeof spawn> {
         ? []
         : ["--pages-dir", options.pagesDir]),
     ],
-    { detached: true, stdio: ["ignore", log, log] },
+    {
+      detached: true,
+      stdio: ["ignore", log, log],
+      // The compute DuckDB's serve call holds one libuv worker for good.
+      env: { UV_THREADPOOL_SIZE: "8", ...process.env },
+    },
   );
   child.unref();
   return child;

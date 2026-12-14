@@ -1,3 +1,4 @@
+import { bundleN6kDuckDB, n6kWasmExtensions } from "@n6k.io/build/vite";
 import path from "node:path";
 import type { Plugin, PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
@@ -94,5 +95,7 @@ export function n6kServePlugins(
     pageCssUpdates(cssChanged),
     react(),
     tailwindcss(),
+    bundleN6kDuckDB(),
+    n6kWasmExtensions(),
   ];
 }

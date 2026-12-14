@@ -34,10 +34,10 @@ import { startHttpServer } from "./listen";
 import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender, type RenderCheck } from "../render/ssr";
 import type { SsrLoader } from "../render/ssr-modules";
-import { serveQuery } from "../data/query-route";
-import { QUERY_PREFIX } from "../data/query-wire";
 import { NO_DATA, type ServerData } from "../data/server-data";
+import { serveAccessToken, type AccessToken } from "./access-token-route";
 import {
+  ACCESS_TOKEN_PREFIX,
   CSS_PREFIX,
   EVENTS_PREFIX,
   PANEL_LOG_PATH,
@@ -86,6 +86,10 @@ export type ServeOptions = {
   config?: string;
   // The page server's .mdx pages; the default is mcpPagesDir().
   pagesDir?: string;
+  // A page's browser fetches access tokens for its sources here; no route without it.
+  accessToken?: AccessToken;
+  // The compute DuckDB's Unix socket, opened on first use and disposed on stop; no compute route without it.
+  compute?: { socket: () => Promise<string>; dispose: () => void };
   // Runs before every other route; true when it answered the request.
   control?: (
     req: IncomingMessage,
@@ -123,6 +127,12 @@ export function send(
 ): void {
   res.writeHead(status, { "Content-Type": "text/plain", ...headers });
   res.end(body);
+}
+
+export async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 // Vite's own modules, static files and page reload/CSS fetches; logging them would bury page and query requests.
@@ -183,6 +193,11 @@ export function routeHandler(
     [CSS_PREFIX, (res, key, refused) => serveCss(site, res, key, refused)],
     [START_PREFIX, (res, key) => serveStart(site, render, res, key)],
     [
+      ACCESS_TOKEN_PREFIX,
+      (res, key, refused) =>
+        serveAccessToken(site, options.accessToken, res, key, refused),
+    ],
+    [
       SOURCE_PREFIX,
       (res, key, refused) => serveSource(site, res, key, refused),
     ],
@@ -213,15 +228,6 @@ export function routeHandler(
       return serveSignIns(site, data, res, pathname, check);
     if (pathname.startsWith(STATUS_PREFIX))
       return serveStatus(site, options, data, res, pathname, check);
-    if (pathname.startsWith(QUERY_PREFIX))
-      return serveQuery(
-        site,
-        data,
-        req,
-        res,
-        pathname.slice(QUERY_PREFIX.length),
-        check,
-      );
     if (pathname === "/favicon.ico") return serveFavicon(res);
     if (await serveDev(site, options, render, res, url, port, check)) return;
     if (await serveSite(render, site, options, res, url, check, data, port))
@@ -252,6 +258,7 @@ export async function startServer(
       events.close();
       data.stop();
       await listening.close();
+      options.compute?.dispose();
     },
   };
 }

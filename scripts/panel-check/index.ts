@@ -76,9 +76,15 @@ try {
       mdx: `# ${MARKER}\n\n::Slider[n]{label="N" min=1 max=10 default=5}\n\nValue {n}\n`,
     },
   });
-  const content = set.result?.structuredContent as
+  const id = /^id: (\S+)/.exec(set.result?.content?.[0]?.text ?? "")?.[1];
+  if (!id) throw new Error(`set_page failed: ${JSON.stringify(set)}`);
+  const show = await mcp.request("tools/call", {
+    name: "show_page",
+    arguments: { page: id },
+  });
+  const content = show.result?.structuredContent as
     { page: string; url: string } | undefined;
-  if (!content) throw new Error("set_page failed");
+  if (!content) throw new Error(`show_page failed: ${JSON.stringify(show)}`);
   const base = new URL("/", content.url).href;
   const panelUrl = (error?: PanelError) => {
     const url = new URL(DEV_PANEL_PATH, base);
@@ -264,7 +270,7 @@ try {
   const crashed = await run({
     name: "page that fails to render",
     replace: {
-      "/_n6k/page/": JSON.stringify({ key: "x", aliases: [], layoutProps: {} }),
+      "/_n6k/page/": JSON.stringify({ key: "x", sources: [], layoutProps: {} }),
     },
     until: (t) => t.includes(PANEL_ERROR_TITLE),
   });

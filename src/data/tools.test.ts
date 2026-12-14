@@ -7,10 +7,9 @@ import {
   spawnMcp,
   stopPageServer,
   tempHome,
-  tokenHeader,
+  pageDuckDB,
   type Mcp,
 } from "../mcp/harness";
-import { QUERY_PREFIX, httpConnection } from "./query-wire";
 
 const N6KD = Bun.which("n6kd");
 
@@ -26,11 +25,14 @@ function started(dir: string): Mcp {
 }
 
 async function count(pageId: string, pageUrl: string): Promise<unknown> {
-  const rows = await httpConnection(
-    new URL(`${QUERY_PREFIX}${pageId}`, pageUrl).href,
-    tokenHeader(pageUrl),
-  ).query("SELECT count(*) AS n FROM memory.main.t");
-  return rows.toArray()[0]?.toJSON().n;
+  const db = await pageDuckDB(pageId, pageUrl);
+  try {
+    const conn = await db.connect();
+    const rows = await conn.query("SELECT count(*) AS n FROM memory.main.t");
+    return rows.toArray()[0]?.toJSON().n;
+  } finally {
+    await db.dispose();
+  }
 }
 
 test.skipIf(!N6KD)(
