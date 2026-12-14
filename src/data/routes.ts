@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { DataSession } from "./session";
 import type { Logger } from "../log";
-import { readBody } from "./query-route";
+import { readBody } from "../http/server";
 import { send } from "../http/server";
 import { messageOf } from "../errors";
 

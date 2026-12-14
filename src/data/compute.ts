@@ -5,7 +5,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { lockDown, openInstance, SCRATCH, setUp, sql } from "./duckdb";
 import { messageOf } from "../errors";
 import { loadNative, loadServer } from "../native";
-import { STATE_DIR, privateDir } from "../paths";
 
 export type Compute = { socket: string; dispose: () => void };
 
@@ -64,17 +63,23 @@ export async function openCompute(
   return { socket, dispose };
 }
 
-// Opens the compute DuckDB on the first call, once per process; a failure is tried again on the next call.
-export function lazyCompute(socket: string): {
+// Opens the compute DuckDB on the first call, once per process; a failure is tried again on the next call. Without
+// `socket`, it listens in a temp dir of its own, short enough for sun_path, removed on dispose.
+export function lazyCompute(socket?: string): {
   socket: () => Promise<string>;
   dispose: () => void;
 } {
+  const dir =
+    socket === undefined
+      ? mkdtempSync(path.join(os.tmpdir(), "n6k-compute-"))
+      : undefined;
+  const listen = socket ?? path.join(dir!, "c.sock");
   let opened: Promise<Compute> | undefined;
   return {
     socket: async () => {
       opened ??= (async () => {
         const { extension } = await loadNative();
-        return openCompute(extension, await loadServer(), socket);
+        return openCompute(extension, await loadServer(), listen);
       })().catch((err: unknown) => {
         opened = undefined;
         throw err;
@@ -87,10 +92,7 @@ export function lazyCompute(socket: string): {
         (c) => c.dispose(),
         () => {},
       );
+      if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
     },
   };
 }
-
-// Per process, so a page server and an `n6k-serve page` never share one.
-export const computeSocket = () =>
-  path.join(privateDir(path.join(STATE_DIR, "compute")), `${process.pid}.sock`);

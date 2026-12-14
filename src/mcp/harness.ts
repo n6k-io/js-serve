@@ -2,7 +2,9 @@ import os from "node:os";
 import path from "node:path";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tokenFile } from "../auth/auth";
-import { TOKEN_HEADER, TOKEN_PARAM } from "../request";
+import { PAGE_PREFIX, TOKEN_HEADER, TOKEN_PARAM } from "../request";
+import { openPageDuckDB } from "../render/page-duckdb";
+import type { PageJson } from "../render/page-view";
 import { mcpStateDir } from "../paths";
 
 const CLI = path.join(import.meta.dir, "..", "cli.ts");
@@ -183,4 +185,22 @@ export function tokenHeader(url: string): Record<string, string> {
 export function rootHeader(home: string): Record<string, string> {
   const root = readFileSync(tokenFile({ HOME: home }), "utf8").trim();
   return { authorization: `Bearer ${root}` };
+}
+
+// A page's DuckDB as its browser opens it, with the page token from the page's URL; Bun takes the compute path.
+export async function pageDuckDB(page: string, pageUrl: string) {
+  const headers = tokenHeader(pageUrl);
+  const url = (route: string) => new URL(route, pageUrl).href;
+  const res = await fetch(url(PAGE_PREFIX + encodeURIComponent(page)), {
+    headers,
+  });
+  if (!res.ok) throw new Error(`page ${page}: ${res.status}`);
+  const { sources }: PageJson = await res.json();
+  return openPageDuckDB({
+    page,
+    sources,
+    url,
+    headers,
+    token: headers[TOKEN_HEADER],
+  });
 }

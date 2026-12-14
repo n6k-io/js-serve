@@ -34,8 +34,6 @@ import { startHttpServer } from "./listen";
 import { PAGE_PREFIX, servePageData } from "./page-route";
 import { checkRender, type RenderCheck } from "../render/ssr";
 import type { SsrLoader } from "../render/ssr-modules";
-import { serveQuery } from "../data/query-route";
-import { QUERY_PREFIX } from "../data/query-wire";
 import { NO_DATA, type ServerData } from "../data/server-data";
 import { serveAccessToken, type AccessToken } from "./access-token-route";
 import {
@@ -131,6 +129,12 @@ export function send(
   res.end(body);
 }
 
+export async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 // Vite's own modules, static files and page reload/CSS fetches; logging them would bury page and query requests.
 const isAsset = (pathname: string) =>
   pathname.startsWith("/@") ||
@@ -224,15 +228,6 @@ export function routeHandler(
       return serveSignIns(site, data, res, pathname, check);
     if (pathname.startsWith(STATUS_PREFIX))
       return serveStatus(site, options, data, res, pathname, check);
-    if (pathname.startsWith(QUERY_PREFIX))
-      return serveQuery(
-        site,
-        data,
-        req,
-        res,
-        pathname.slice(QUERY_PREFIX.length),
-        check,
-      );
     if (pathname === "/favicon.ico") return serveFavicon(res);
     if (await serveDev(site, options, render, res, url, port, check)) return;
     if (await serveSite(render, site, options, res, url, check, data, port))

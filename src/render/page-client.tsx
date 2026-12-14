@@ -220,7 +220,7 @@ export async function mount(key: string, Layout: Layout): Promise<void> {
           // Root opens its data connections for the sources it starts with.
           key={[key, JSON.stringify(page.sources)].join("\n")}
           page={key}
-          aliases={page.sources.map((s) => s.alias)}
+          sources={page.sources}
           client={client}
         >
           <PageView data={page} Layout={Layout} />

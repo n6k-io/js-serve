@@ -218,7 +218,6 @@ afterAll(async () => {
 const ROUTES: [string, RequestInit, number][] = [
   ["", {}, 200],
   ["_n6k/page/p", {}, 200],
-  ["_n6k/query/p", { method: "POST", body: "select 1" }, 503],
   ["_n6k/status/p", {}, 200],
   ["_n6k/sign-in/p", {}, 200],
   ["_n6k/source/p", {}, 200],
